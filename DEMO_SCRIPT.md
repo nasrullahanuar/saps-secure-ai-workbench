@@ -40,7 +40,7 @@
 1. Sign in as `demo_audit` again. In **Upload**, add `data/documents/client_A/audit/synthetic_ledger.csv` to Client A / Audit.
 2. Open **Workflows** and generate the Audit risk note. Show that each factual claim has a source citation and that the persistent banner says it is not audit evidence.
 3. Open **Drafts** and point out its Draft status and citation.
-4. Sign out. Sign in as `demo_partner`, who is assigned to Client A / Audit. Open **Approvals**, mark the draft Reviewed, then approve it.
+4. Sign out. Sign in as `demo_partner`, whose demo-only broad assignments include Client A / Audit. Open **Approvals**, mark the draft Reviewed, then approve it.
 5. Return to **Drafts** and show that export becomes available only after approval. The preparer account cannot approve its own draft.
 
 ### 3:20–4:00 — Show the IT admin boundary

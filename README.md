@@ -93,13 +93,15 @@ The seed script creates generated credentials for these accounts and gives them 
 
 | Username | Role | Seeded assignment |
 |---|---|---|
-| `demo_partner` | Partner | Client A / Audit; Client B / Accounting; Client C / Company Secretarial |
+| `demo_partner` | Partner | All three service lines for fictional Clients A, B, and C (demo-only broad access) |
 | `demo_audit` | Audit staff | Client A / Audit |
 | `demo_accounting` | Accounting staff | Client B / Accounting |
 | `demo_cosec` | Company secretarial staff | Client C / Company Secretarial |
 | `demo_it_admin` | IT admin | No client engagement; user management and metadata-only system logs |
 
 Passwords and TOTP setup are generated when an account is first seeded; there are no default passwords in source code. The database stores password hashes. IT admin access does not grant access to client documents, prompts, or draft outputs.
+
+The broad `demo_partner` assignment exists only so one teaching account can review every synthetic service-line workflow. Authorization is still enforced through explicit server-side engagements; the Partner role does not bypass engagement checks. Do not copy this broad-access seed pattern into a production system.
 
 ## Browser workflows
 
