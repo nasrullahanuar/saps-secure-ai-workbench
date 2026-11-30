@@ -116,12 +116,17 @@ Fixtures useful for the browser demo are created by `python -m scripts.generate_
 
 - `data/documents/client_A/audit/synthetic_ledger.csv`
 - `data/documents/client_B/accounting/synthetic_invoice.txt`
+- `data/documents/client_B/accounting/synthetic_purchase_register.csv`
+- `data/documents/client_B/accounting/synthetic_bank_statement.csv`
+- `data/documents/client_B/accounting/synthetic_credit_note.txt`
 - `data/documents/client_C/cosec/synthetic_minutes.txt`
 - `data/documents/client_B/accounting/fake_secret.txt` (synthetic credential value for redaction demonstration)
 
 For a ready-to-upload audit walkthrough file with weekend, round-amount, and duplicate examples, use [`demo_uploads/demo_audit_walkthrough.csv`](demo_uploads/demo_audit_walkthrough.csv). It is synthetic and contains no sensitive values.
 
 Use **Upload** to add each fixture to the matching assigned engagement before running its workflow. See [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for a timed presentation script.
+
+For a focused accounting-services exercise that traces a fictional invoice through a purchase register, bank statement extract, cited journal proposal, credit note, and independent approval, see [ACCOUNTING_DEMO.md](ACCOUNTING_DEMO.md).
 
 ## Backup and restore
 
