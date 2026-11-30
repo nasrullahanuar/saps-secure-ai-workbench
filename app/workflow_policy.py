@@ -13,17 +13,17 @@ WORKFLOWS = {
         "title": "Audit exception risk note",
         "prompt": (
             "Review the synthetic general-ledger source chunks. Draft concise risk-note bullets and flag only "
-            "source-supported round amounts, weekend postings, and duplicate entries. Each factual claim must be "
-            "on its own line and end with an exact source citation such as [D12:C0]. Do not infer unsupported facts."
+            "source-supported round amounts, weekend postings, and duplicate entries. Make each "
+            "flagged entry a separate claim. Do not infer unsupported facts."
         ),
     },
     "accounting": {
         "type": "accounting_journal_proposal",
         "title": "Accounting invoice extraction and journal proposal",
         "prompt": (
-            "From the synthetic invoice source chunks, extract supplier, invoice date, amount, and tax, then propose "
-            "a draft journal classification. Put each field or factual claim on its own line and end every line with "
-            "an exact source citation such as [D12:C0]. Mark missing fields as not stated. This is a proposal only; "
+            "From the synthetic invoice source chunks, write six claims: (1) supplier, (2) invoice date, "
+            "(3) amount, (4) tax, (5) 'Proposed debit: ' plus a suggested expense account, "
+            "(6) 'Proposed credit: ' plus a suggested payable account. Mark missing fields as not stated. This is a proposal only; "
             "never post or imply that anything was posted."
         ),
     },
@@ -31,10 +31,11 @@ WORKFLOWS = {
         "type": "cosec_resolution_checklist",
         "title": "Company secretarial resolution and deadline checklist",
         "prompt": (
-            "Using only the synthetic register and minutes source chunks, draft a clearly marked resolution template "
-            "and a checklist of dates or statutory-deadline reminders explicitly stated in those sources. Do not invent "
-            "legal requirements or calculate statutory deadlines. Put each factual claim on its own line and end it "
-            "with an exact source citation such as [D12:C0]. Use placeholders for unsupported template details."
+            "Using only the synthetic register and minutes source chunks, write claims that each start with "
+            "'Resolution template:' (a resolution discussed in the minutes) or 'Checklist:' (a date or reminder "
+            "stated in those sources). Do not repeat these instructions. Do not invent "
+            "legal requirements or calculate statutory deadlines. Make each resolution paragraph and checklist "
+            "item a separate claim. Use placeholders for unsupported template details."
         ),
     },
 }

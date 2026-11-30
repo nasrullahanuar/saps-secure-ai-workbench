@@ -1,6 +1,37 @@
 """Minimal Ollama adapter pinned to the configured local endpoint."""
 
+import json
+
 from app.config import Settings
+
+
+def claims_schema(references: list[str]) -> dict:
+    """JSON schema in which a claim can only name a source that retrieval returned."""
+    claim = {
+        "type": "object",
+        "properties": {"text": {"type": "string"}, "source": {"type": "string", "enum": references}},
+        "required": ["text", "source"],
+    }
+    return {
+        "type": "object",
+        "properties": {"claims": {"type": "array", "items": claim, "minItems": 1, "maxItems": 15}},
+        "required": ["claims"],
+    }
+
+
+def format_claims(content: str, references: list[str]) -> str:
+    """Render one cited line per claim. The model chose each source; nothing is guessed here."""
+    lines = []
+    try:
+        for claim in json.loads(content)["claims"]:
+            text = " ".join(claim["text"].split())
+            if claim["source"] not in references:
+                raise ValueError("unknown source")
+            if text:
+                lines.append(f"- {text} [{claim['source']}]")
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise ValueError("The local model returned an incomplete or uncited answer. Try again.") from None
+    return "\n".join(lines)
 
 
 class LocalOllamaClient:
@@ -18,7 +49,13 @@ class LocalOllamaClient:
         embeddings = response.embeddings if hasattr(response, "embeddings") else response["embeddings"]
         return [list(vector) for vector in embeddings]
 
-    def chat(self, messages: list[dict[str, str]]) -> str:
-        response = self.client.chat(model=self.chat_model, messages=messages, stream=False)
+    def chat(self, messages: list[dict[str, str]], references: list[str]) -> str:
+        """Make the model pick an authorized source for every claim, then format the citations."""
+        response = self.client.chat(
+            model=self.chat_model, messages=messages, stream=False,
+            format=claims_schema(references),
+            options={"temperature": 0, "num_ctx": 8192, "num_predict": 1500},
+        )
         message = response.message if hasattr(response, "message") else response["message"]
-        return message.content if hasattr(message, "content") else message["content"]
+        content = message.content if hasattr(message, "content") else message["content"]
+        return format_claims(content, references)

@@ -95,7 +95,7 @@ def test_prompt_secret_is_blocked_before_model_and_never_logged(tmp_path):
         def embed(self, texts):
             self.calls.append(("embed", texts))
             return [[0.1, 0.2] for _ in texts]
-        def chat(self, messages):
+        def chat(self, messages, references):
             self.calls.append(("chat", messages))
             return "unexpected"
 

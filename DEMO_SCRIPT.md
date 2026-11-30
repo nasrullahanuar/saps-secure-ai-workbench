@@ -5,8 +5,10 @@
 1. Complete the README setup. Keep generated demo credentials local; use the seed output for usernames, passwords, and TOTP setup.
 2. Confirm Ollama is running at the configured local address and both configured models are installed. Search and AI workflows need these models; tests use local stubs instead.
 3. Generate the synthetic documents with `python -m scripts.generate_synthetic_data`.
-4. Start the app with `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`, then open **http://127.0.0.1:8000**.
+4. Start the app with `powershell -ExecutionPolicy Bypass -File .\start.ps1`, then open **http://127.0.0.1:8000**.
 5. Keep this project directory open in a terminal. Seeded demo usernames are `demo_audit`, `demo_accounting`, `demo_cosec`, `demo_partner`, and `demo_it_admin`.
+
+Each authenticator code works only once. If you sign in again as the same user, wait for the next code.
 
 ## Live walkthrough
 

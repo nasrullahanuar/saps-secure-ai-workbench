@@ -80,7 +80,7 @@ def test_t4_it_admin_can_manage_users_and_logs_but_never_read_client_content(tmp
         def embed(self, texts):
             self.calls.append("embed")
             return [[0.1, 0.2] for _ in texts]
-        def chat(self, messages):
+        def chat(self, messages, references):
             self.calls.append("chat")
             return "should not run"
 
@@ -251,7 +251,7 @@ def test_t6_encrypted_backup_delete_restore_chain_and_isolation(tmp_path):
     class NoModel:
         def embed(self, texts):
             raise AssertionError("unauthorized cross-client query reached model")
-        def chat(self, messages):
+        def chat(self, messages, references):
             raise AssertionError("unauthorized cross-client query reached model")
     class NoSearch:
         calls = []

@@ -8,6 +8,7 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.ledger_checks import ledger_exceptions
 from app.models import AuditLog, Client, Document, Engagement, User
 from app.prompt_security import SYSTEM_PROMPT, contains_instruction_like_text, wrap_untrusted_source
 from app.scanner import scan_text
@@ -198,6 +199,12 @@ class RetrievalService:
         query_embedding = self.ollama.embed([prompt])[0]
         matches = self.vectors.search(client_id, service_line, query_embedding, limit=5)
         sources = tuple(self._source_from_result(item) for item in matches)
+        self._log(session, user_id, "retrieval_query", {
+            "client_id": client_id,
+            "service_line": service_line,
+            "source_count": len(sources),
+            "injection_like_sources": sum(source.injection_detected for source in sources),
+        })
         if not sources:
             answer = "No indexed source chunks are available for this assigned engagement yet."
         else:
@@ -206,7 +213,7 @@ class RetrievalService:
                 {"role": "system", "content": SYSTEM_PROMPT},
                 {"role": "user", "content": f"Question:\n{prompt}\n\nAuthorized source data follows:\n{context}"},
             ]
-            answer = self.ollama.chat(messages)
+            answer = self.ollama.chat(messages, [source.reference for source in sources])
             valid_refs = {source.reference for source in sources}
             cited_refs = set(re.findall(r"\[D\d+:C\d+\]", answer)).intersection(
                 {f"[{reference}]" for reference in valid_refs}
@@ -214,13 +221,39 @@ class RetrievalService:
             if not cited_refs:
                 answer = "The local model did not return a valid source citation. Review the authorized source chunks below."
 
-        self._log(session, user_id, "retrieval_query", {
-            "client_id": client_id,
-            "service_line": service_line,
-            "source_count": len(sources),
-            "injection_like_sources": sum(source.injection_detected for source in sources),
-        })
         return ChatResult(answer=answer, sources=sources)
+
+    def ledger_findings(
+        self, session: Session, user_id: int, client_id: int, service_line: str
+    ) -> tuple[list[str], tuple[SourceChunk, ...]]:
+        """Run rule-based checks on authorized CSV files; cite the chunk holding each flagged line."""
+        self.authorize(session, user_id, client_id, service_line)
+        storage_root = (self.data_dir / "documents").resolve()
+        lines: list[str] = []
+        sources: dict[str, SourceChunk] = {}
+        for document in self._authorized_documents(session, user_id, client_id, service_line):
+            path = (self.data_dir / document.storage_path).resolve()
+            if path.suffix != ".csv" or storage_root not in path.parents:
+                continue
+            try:
+                text = scan_text(path.read_text(encoding="utf-8")).redacted_text.strip()
+            except OSError:
+                continue
+            text_lines = text.splitlines()
+            chunks = split_chunks(text)
+            for line_number, note in ledger_exceptions(text):
+                row = text_lines[line_number - 1].strip()
+                index = next((i for i, chunk in enumerate(chunks) if row in chunk), None)
+                if index is None:
+                    # Refuse to look complete: a flagged row longer than the chunk overlap has no citation.
+                    raise ValueError("A flagged ledger row could not be cited to one source chunk.")
+                reference = f"D{document.id}:C{index}"
+                lines.append(f"- {note} [{reference}]")
+                sources[reference] = SourceChunk(
+                    reference, document.id, document.filename, chunks[index],
+                    document.classification, contains_instruction_like_text(chunks[index]),
+                )
+        return lines, tuple(sources.values())
 
     def document_by_id(
         self,
