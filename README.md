@@ -1,5 +1,9 @@
 # SAPS Secure AI Workbench — local lab demonstrator
 
+[![tests](https://github.com/nasrullahanuar/saps-secure-ai-workbench/actions/workflows/tests.yml/badge.svg)](https://github.com/nasrullahanuar/saps-secure-ai-workbench/actions/workflows/tests.yml)
+
+**The app is not hosted online, by design.** GitHub holds the code and runs the mocked tests. The app, data, and AI model run only on your own computer at `http://127.0.0.1:8000`.
+
 ## Purpose
 
 This is a university lab demonstrator for the fictional Seri Aman Professional Services (SAPS) firm. It illustrates controls around client/service-line authorization, sensitive-data ingestion, local retrieval, AI-generated drafts, human approval, operational logging, backup, and deletion. All built-in clients and documents are synthetic. Do not upload real client data or credentials.
@@ -37,8 +41,7 @@ py -3.11 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-Copy-Item .env.example .env
-python -c "from pathlib import Path; import secrets; from cryptography.fernet import Fernet; p=Path('.env'); s=p.read_text(encoding='utf-8-sig'); s=s.replace('replace-with-a-random-value-before-use', secrets.token_urlsafe(48)); s=s.replace('generate-a-fernet-key-before-use', Fernet.generate_key().decode()); p.write_text(s, encoding='utf-8')"
+python -m scripts.setup_env
 python -m scripts.generate_synthetic_data
 python -m scripts.seed_demo_users
 ollama pull qwen2.5:3b
@@ -52,8 +55,7 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-cp .env.example .env
-python -c 'from pathlib import Path; import secrets; from cryptography.fernet import Fernet; p=Path(".env"); s=p.read_text(encoding="utf-8-sig"); s=s.replace("replace-with-a-random-value-before-use", secrets.token_urlsafe(48)); s=s.replace("generate-a-fernet-key-before-use", Fernet.generate_key().decode()); p.write_text(s, encoding="utf-8")'
+python -m scripts.setup_env
 python -m scripts.generate_synthetic_data
 python -m scripts.seed_demo_users
 ollama pull qwen2.5:3b
@@ -73,11 +75,21 @@ python -m scripts.run_acceptance
 
 The acceptance runner executes T1–T8 and the complete pytest suite. It writes timestamped reports and filtered log excerpts to `evidence/`. The filter keeps test payloads out of those evidence files. T3 is a socket-guard and stubbed app-flow test, not an OS packet capture. T8 verifies the injection defense reaches the model adapter; it does not prove live-model resistance.
 
-Start the app:
+Check the three workflows with the real local model (takes a few minutes, uses a temporary database):
 
 ```powershell
-python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+python -m scripts.live_check
 ```
+
+Start the app on Windows (creates `.env` if missing and checks Ollama):
+
+```powershell
+powershell -ExecutionPolicy Bypass -File .\start.ps1
+```
+
+On macOS or Linux, run `python -m uvicorn app.main:app --host 127.0.0.1 --port 8000`.
+
+Each authenticator code works once. Five failed sign-ins lock that username for five minutes.
 
 Open **http://127.0.0.1:8000** and sign in with a seeded username, its generated password, and a current six-digit authenticator code. Ollama must be running with both configured models for live search and workflow generation.
 
@@ -157,6 +169,10 @@ The restore command authenticates the encrypted archive, verifies each manifest 
 | T6 encrypted backup, deletion, restore | Manifest tamper rejection; file/vector/draft removal; restore verification and isolation afterward | `tests/test_operational_controls.py::test_t6_encrypted_backup_delete_restore_chain_and_isolation` |
 | T7 secret/ID containment | Fake secret and MyKad-pattern value absent from persisted text, embeddings/model messages, Chroma text, response, and logs | `tests/test_acceptance_controls.py::test_t7_synthetic_secret_and_nric_absent_from_storage_embeddings_vectors_prompts_and_logs` |
 | T8 injection defense | Heuristic detection, escaped source delimiter, untrusted-source wrapper, system defense passed to model adapter | `tests/test_acceptance_controls.py::test_t8_poisoned_source_is_untrusted_and_system_defense_reaches_model_adapter`, `tests/test_local_ai_security.py::test_prompt_injection_text_is_detected_and_delimiter_cannot_be_forged` |
+| Login abuse | One-time codes cannot be replayed; repeated failures lock the username | `tests/test_hardening.py` |
+| Browser protections | Cross-site POSTs and unknown hosts refused; security headers sent | `tests/test_hardening.py` |
+| Ledger rules | Round, weekend, and duplicate flags are calculated, cited, and kept separate from model notes | `tests/test_hardening.py` |
+| Deletion certificate | Hashed certificate logged; deleted client cannot be reassigned | `tests/test_hardening.py` |
 | Local UI assets | No external HTTP(S) references in templates/static files | `tests/test_no_external_assets.py` |
 
 Acceptance suite entry point: `python -m scripts.run_acceptance`. It reports each T1–T8 result and then runs the complete test suite.

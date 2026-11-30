@@ -22,7 +22,7 @@ from sqlalchemy import and_, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
 
-from app.auth import hash_password, verify_password, verify_totp
+from app.auth import UNKNOWN_USER_HASH, hash_password, matching_totp_step, verify_password
 from app.audit_chain import verify_audit_chain
 from app.config import get_settings
 from app.database import initialize_database
@@ -31,11 +31,13 @@ from app.models import (
     IndependenceReview, User,
 )
 from app.models import utc_now
+from app.login_guard import LoginGuard
 from app.operations import secure_delete_client
 from app.ollama_client import LocalOllamaClient
 from app.retrieval import AccessDenied, ChatResult, CrossScopeCanary, PromptBlocked, RetrievalService
 from app.scanner import scan_text
 from app.vector_store import ChromaVectorStore
+from app.web_security import add_web_security
 from app.workflow_policy import WORKFLOWS, cited_references, valid_cited_claim_lines
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
@@ -63,14 +65,16 @@ def create_app(
     local_vectors = vector_store or ChromaVectorStore(storage_root / "vectors")
     retrieval_service = RetrievalService(storage_root, local_vectors, local_ollama)
     factory: sessionmaker[Session] = initialize_database(database_url)
-    application = FastAPI(title="SAPS Local Lab")
+    application = FastAPI(title="SAPS Local Lab", docs_url=None, redoc_url=None, openapi_url=None)
     application.add_middleware(
         SessionMiddleware,
         secret_key=secret_key,
         max_age=timeout,
-        same_site="lax",
+        same_site="strict",
         https_only=False,
     )
+    add_web_security(application)
+    login_guard = LoginGuard()
     application.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
 
@@ -197,17 +201,26 @@ def create_app(
     @application.post("/login", response_class=HTMLResponse)
     def login(
         request: Request,
-        username: str = Form(...),
-        password: str = Form(...),
-        totp_code: str = Form(...),
+        username: str = Form(..., max_length=80),
+        password: str = Form(..., max_length=256),
+        totp_code: str = Form(..., max_length=12),
         session: Session = Depends(db_session),
     ):
+        if login_guard.is_locked(username):
+            session.add(AuditLog(event_type="login_locked", metadata_json='{"method":"password_totp"}'))
+            session.commit()
+            return templates.TemplateResponse(
+                request, "login.html", {"error": "Too many failed attempts. Wait five minutes and try again."},
+                status_code=429,
+            )
         user = session.scalar(select(User).where(User.username == username, User.is_active.is_(True)))
-        valid = bool(
-            user
-            and verify_password(user.password_hash, password)
-            and verify_totp(user.totp_secret, totp_code)
-        )
+        password_ok = verify_password(user.password_hash if user else UNKNOWN_USER_HASH, password)
+        step = matching_totp_step(user.totp_secret, totp_code) if user and password_ok else None
+        valid = step is not None and login_guard.claim_totp_step(user.id, step)
+        if valid:
+            login_guard.record_success(username)
+        else:
+            login_guard.record_failure(username)
         session.add(AuditLog(
             actor_user_id=user.id if user and valid else None,
             event_type="login_success" if valid else "login_denied",
@@ -464,6 +477,17 @@ def create_app(
             result = retrieval_service.chat(
                 session, user.id, client_id, service_line, workflow["prompt"]
             )
+            if service_line == "audit":
+                rule_lines, rule_sources = retrieval_service.ledger_findings(
+                    session, user.id, client_id, service_line
+                )
+                if rule_lines:
+                    by_reference = {item.reference: item for item in (*result.sources, *rule_sources)}
+                    result = ChatResult(
+                        "## Rule-based checks (calculated)\n" + "\n".join(rule_lines)
+                        + "\n\n## Model notes (verify against source)\n" + result.answer,
+                        tuple(by_reference.values()),
+                    )
             draft = save_ai_draft(
                 session, user, client_id, service_line, workflow["type"], result
             )
@@ -643,7 +667,7 @@ def create_app(
             return PlainTextResponse("Partner access required", status_code=403)
         client = session.get(Client, client_id)
         assignee = session.get(User, user_id)
-        if client is None or assignee is None or not assignee.is_active or assignee.role == "it_admin" or service_line not in SERVICE_LINES:
+        if client is None or client.deleted_at is not None or assignee is None or not assignee.is_active or assignee.role == "it_admin" or service_line not in SERVICE_LINES:
             return PlainTextResponse("Invalid engagement assignment", status_code=400)
         existing_lines = set(session.scalars(select(Engagement.service_line).where(
             Engagement.client_id == client_id, Engagement.status == "active",
@@ -837,7 +861,10 @@ def create_app(
         return RedirectResponse("/admin/deletion?deleted=Client%20data%20removed", status_code=303)
 
     @application.post("/logout")
-    def logout(request: Request):
+    def logout(request: Request, session: Session = Depends(db_session)):
+        user = current_user(request, session)
+        if user is not None:
+            audit_event(session, user.id, "logout", {})
         request.session.clear()
         return RedirectResponse("/login", status_code=303)
 

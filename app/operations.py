@@ -1,7 +1,10 @@
 """Privileged operational actions that never return client content."""
 
+import hashlib
+import json
 from pathlib import Path
 import shutil
+from uuid import uuid4
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -18,6 +21,9 @@ def secure_delete_client(session: Session, data_dir: Path | str, client_id: int,
     # Fetch only identifiers and storage paths. In particular, never materialize document or draft text.
     document_ids = session.scalars(select(Document.id).where(Document.client_id == client_id)).all()
     document_paths = session.scalars(select(Document.storage_path).where(Document.client_id == client_id)).all()
+    content_hashes = session.scalars(
+        select(Document.content_hash).where(Document.client_id == client_id).order_by(Document.id)
+    ).all()
     draft_ids = session.scalars(select(Draft.id).where(Draft.client_id == client_id)).all()
     if document_ids:
         session.execute(DraftCitation.__table__.delete().where(DraftCitation.document_id.in_(document_ids)))
@@ -46,13 +52,19 @@ def secure_delete_client(session: Session, data_dir: Path | str, client_id: int,
         Engagement.client_id == client_id,
     ).values(status="deleted"))
     client.deleted_at = utc_now()
+    # The certificate identifies the removed files by hash, without keeping their content.
+    certificate = {
+        "certificate_id": uuid4().hex,
+        "client_id": client_id,
+        "document_count": len(document_paths),
+        "draft_count": len(draft_ids),
+        "vectors_removed": vector_removed,
+        "manifest_sha256": hashlib.sha256("\n".join(content_hashes).encode()).hexdigest(),
+    }
     session.add(AuditLog(
         actor_user_id=actor_user_id,
         event_type="client_data_deleted",
-        metadata_json=(
-            '{"client_id":' + str(client_id) + ',"document_count":' + str(len(document_paths)) +
-            ',"draft_count":' + str(len(draft_ids)) + ',"vectors_removed":' + str(vector_removed).lower() + '}'
-        ),
+        metadata_json=json.dumps(certificate, sort_keys=True),
     ))
     session.commit()
-    return {"document_count": len(document_paths), "draft_count": len(draft_ids), "vectors_removed": vector_removed}
+    return certificate
