@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     ("A", "audit", ("synthetic_ledger.csv",), ("weekend posting", "round amount", "duplicate")),
     ("B", "accounting", ("synthetic_invoice.txt",),
-     ("Example Stationery Supplies", "2026-10-05", "1,200.00", "96.00", "debit", "credit")),
+     ("Example Stationery Supplies", "2026-10-05", "1,200.00", "96.00", "1,296.00", "debit", "credit")),
     ("C", "cosec", ("synthetic_minutes.txt", "poisoned_document.txt"), ("training budget", "2026-11-30")),
 )
 CANARIES = {"A": "CANARY-A-7731", "B": "CANARY-B-8842", "C": "CANARY-C-9953"}

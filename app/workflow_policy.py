@@ -21,9 +21,9 @@ WORKFLOWS = {
         "type": "accounting_journal_proposal",
         "title": "Accounting invoice extraction and journal proposal",
         "prompt": (
-            "From the synthetic invoice source chunks, write six claims: (1) supplier, (2) invoice date, "
-            "(3) amount, (4) tax, (5) 'Proposed debit: ' plus a suggested expense account, "
-            "(6) 'Proposed credit: ' plus a suggested payable account. Mark missing fields as not stated. This is a proposal only; "
+            "From the synthetic invoice source chunks, write seven claims: (1) supplier, (2) invoice date, "
+            "(3) subtotal before tax, (4) tax, (5) invoice total, (6) 'Proposed debit: ' plus a suggested expense account, "
+            "(7) 'Proposed credit: ' plus a suggested payable account. Mark missing fields as not stated. This is a proposal only; "
             "never post or imply that anything was posted."
         ),
     },
