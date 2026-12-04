@@ -7,6 +7,7 @@ from pathlib import Path
 
 from app.backup_service import restore_encrypted_backup
 from app.config import get_settings
+from scripts.maintenance_auth import authenticate_it
 
 
 def main() -> int:
@@ -16,10 +17,15 @@ def main() -> int:
         print("Set SAPS_BACKUP_KEY in your local .env before restoring a backup.")
         return 2
     parser = argparse.ArgumentParser()
+    parser.add_argument("--confirm-offline", action="store_true", required=True,
+                        help="Confirm that the workbench process is stopped")
     parser.add_argument("backup", type=Path, help="Encrypted .fernet backup file")
     args = parser.parse_args()
     try:
-        result = restore_encrypted_backup(settings.database_url, settings.data_dir, args.backup, key)
+        _, username = authenticate_it(settings.database_url, "restore")
+        result = restore_encrypted_backup(
+            settings.database_url, settings.data_dir, args.backup, key, operator_username=username,
+        )
     except Exception as exc:
         print(f"FAIL: restore not verified ({type(exc).__name__}: {exc})")
         return 1

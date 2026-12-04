@@ -2,8 +2,36 @@
 {% block document_title %}Drafts | SAPS Secure AI Workbench{% endblock %}
 {% block topbar_title %}Workspace / Draft register{% endblock %}
 {% block content %}
-  <section class="page-heading"><div><p class="eyebrow">Human review workflow</p><h1>Draft register</h1><p>Only drafts in your assigned client and service lines are shown.</p></div><a class="btn btn-primary" href="/workflows">Create a workflow draft</a></section>
+  <section class="page-heading"><div><p class="eyebrow">Human review workflow</p><h1>{{ "Approved Reports" if approved_only else "Approval Status" if approval_status else "My Drafts" if user.role == "cosec_staff" else "Draft register" }}</h1><p>Only drafts in your assigned client and service lines are shown.</p></div>{% if user.role != "partner" and not approved_only and not approval_status %}<a class="btn btn-primary" href="/workflows">Create a workflow draft</a>{% endif %}</section>
   <div class="draft-banner"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 2.5 18 17H2L10 2.5Z"/><path d="M10 7v4m0 2.5v.1"/></svg>AI-generated draft - not audit evidence / not an approved entry / not a filed document</div>
   {% if notice %}<div class="alert alert-success page-alert" role="status">{{ notice }}</div>{% endif %}
-  {% if drafts %}<div class="draft-register">{% for draft in drafts %}<article class="card draft-card"><div class="card-header"><div><p class="eyebrow">{{ draft.service_line | title }} · {{ draft.draft_type | replace('_', ' ') | title }}</p><h2>Draft #{{ draft.id }}</h2></div><span class="badge {% if draft.status == 'approved' %}badge-success{% elif draft.status == 'reviewed' %}badge-info{% else %}badge-warning{% endif %}">{{ draft.status | title }}</span></div><div class="card-body"><pre class="workflow-output">{{ draft.content }}</pre><details class="draft-citations"><summary>{{ citation_map[draft.id] | length }} source citation(s)</summary>{% for citation in citation_map[draft.id] %}<div class="source-card"><span class="citation-chip">[{{ citation.chunk_id }}]</span><pre>{{ citation.source_excerpt }}</pre></div>{% endfor %}</details><div class="draft-actions">{% if draft.status == 'approved' %}<a class="btn btn-primary" href="/drafts/{{ draft.id }}/export">Export approved draft</a>{% else %}<span class="field-hint">Export becomes available after independent review and approval.</span>{% endif %}</div></div></article>{% endfor %}</div>{% else %}<div class="empty-state"><strong>No drafts yet</strong>Generate a workflow draft from an assigned engagement to see it here.</div>{% endif %}
+  {% if drafts %}<div class="draft-register">{% for draft in drafts %}<article class="card draft-card" id="draft-{{ draft.id }}"><div class="card-header"><div><p class="eyebrow">{{ draft.service_line | title }} · {{ draft.draft_type | replace('_', ' ') | title }}</p><h2>Draft #{{ draft.id }}</h2></div><span class="badge {% if draft.status == 'approved' %}badge-success{% elif draft.status in ['submitted', 'under_review'] %}badge-info{% else %}badge-warning{% endif %}">{{ "Pending Approval" if draft.service_line == "cosec" and draft.status == "submitted" else status_labels.get(draft.status, draft.status | title) }}</span></div><div class="card-body">{% if draft.id in audit_reports %}
+      {% set audit_report = audit_reports[draft.id] %}
+      {% set report_is_draft = draft.status != 'approved' %}
+      {% include 'partials/system_audit_report.html' %}
+    {% elif draft.draft_type == cosec_report_type %}
+      {% set cosec_content = draft.content %}
+      {% include "partials/cosec_report.html" %}
+    {% else %}<pre class="workflow-output">{{ draft.content }}</pre>{% endif %}<details class="draft-citations"><summary>{{ citation_map[draft.id] | length }} source citation(s)</summary>{% for citation in citation_map[draft.id] %}<div class="source-card"><span class="citation-chip">[{{ citation.chunk_id }}]</span><pre>{{ citation.source_excerpt }}</pre></div>{% endfor %}</details>
+      {% if draft.id in approval_details %}
+        {% set approval, reviewer_name, preparer_name = approval_details[draft.id] %}
+        <p>Approved for internal use &middot; Preparer {{ preparer_name }} &middot; Reviewer {{ reviewer_name }} &middot; {{ approval.created_at.strftime("%d %b %Y %H:%M") }} UTC</p>
+      {% elif draft.service_line == "cosec" %}
+        <p>Preparer #{{ draft.prepared_by }}. Internal approval only.</p>
+      {% endif %}
+      {% include 'partials/report_history.html' %}
+      {% if user.id == draft.prepared_by and draft.status in submittable %}
+        <form method="post" action="/drafts/{{ draft.id }}/submit" hx-boost="false">
+          <button class="btn btn-primary" type="submit">{{ 'Resubmit to partner' if versions[draft.id] else 'Submit to partner' }}</button>
+        </form>
+      {% elif user.id == draft.prepared_by and draft.status == "rejected" %}
+        <form class="workflow-form" method="post" action="/drafts/{{ draft.id }}/revise" hx-boost="false">
+          <label class="field">
+            <span>Revise report{% if draft.id in audit_reports %} (structured JSON){% endif %}</span>
+            <textarea class="input" name="content" rows="12" maxlength="200000" required>{% if draft.id in audit_reports %}{{ audit_reports[draft.id].model_dump() | tojson(indent=2) }}{% else %}{{ draft.content }}{% endif %}</textarea>
+          </label>
+          <button class="btn btn-primary" type="submit">Save revision</button>
+        </form>
+      {% endif %}
+      <div class="draft-actions">{% if draft.status == 'approved' %}<a class="btn btn-primary" href="/drafts/{{ draft.id }}/export" hx-boost="false">{{ 'Download audit report' if draft.id in audit_reports else 'Export approved draft' }}</a>{% else %}<span class="field-hint">Export becomes available after independent review and approval.</span>{% endif %}</div></div></article>{% endfor %}</div>{% else %}<div class="empty-state">{{ "No approved reports" if approved_only else "No reports awaiting or returned from approval" if approval_status else "No drafts yet" }}</div>{% endif %}
 {% endblock %}

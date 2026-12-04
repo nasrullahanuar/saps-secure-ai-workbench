@@ -13,10 +13,12 @@ import zipfile
 
 from cryptography.fernet import Fernet, InvalidToken
 from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from app.audit_chain import AuditChainError, verify_audit_chain
-from app.database import initialize_database
-from app.models import AuditLog
+from app.auth import revoke_sessions
+from app.database import begin_write, initialize_database, make_engine
+from app.models import AuditLog, User
 
 
 def _sqlite_path(database_url: str) -> Path:
@@ -43,7 +45,8 @@ def _sha256(path: Path) -> str:
 
 
 def create_encrypted_backup(database_url: str, data_dir: Path | str,
-                            output_path: Path | str, key: str | bytes) -> dict:
+                            output_path: Path | str, key: str | bytes, *,
+                            actor_user_id: int | None = None) -> dict:
     fernet = _fernet(key)
     database_path = _sqlite_path(database_url)
     if not database_path.is_file():
@@ -52,30 +55,30 @@ def create_encrypted_backup(database_url: str, data_dir: Path | str,
     output = Path(output_path).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
 
-    factory = initialize_database(database_url)
-    with factory() as session:
-        session.add(AuditLog(
-            actor_user_id=None, event_type="backup_created",
-            metadata_json=json.dumps({"format": "fernet_zip_v1"}, sort_keys=True),
-        ))
-        session.commit()
-    factory.kw["bind"].dispose()
-
     with tempfile.TemporaryDirectory(prefix="saps-backup-") as temporary:
         staging = Path(temporary)
         backup_db = staging / "database" / "saps.db"
         backup_db.parent.mkdir(parents=True)
+        # Reserve the write lock while copying the database and its external data together.
+        lock = sqlite3.connect(str(database_path))
         source = sqlite3.connect(str(database_path))
         target = sqlite3.connect(str(backup_db))
         try:
+            lock.execute("BEGIN IMMEDIATE")
+            pending = source.execute("SELECT name FROM sqlite_master WHERE name = 'deletion_requests'").fetchone()
+            if pending and source.execute(
+                "SELECT 1 FROM deletion_requests WHERE status IN ('executing', 'failed') LIMIT 1"
+            ).fetchone():
+                raise ValueError("Finish the interrupted deletion before creating a backup.")
             source.backup(target)
+            for name in ("documents", "vectors"):
+                source_dir = data_root / name
+                if source_dir.is_dir():
+                    shutil.copytree(source_dir, staging / "data" / name)
         finally:
             target.close()
             source.close()
-        for name in ("documents", "vectors"):
-            source_dir = data_root / name
-            if source_dir.is_dir():
-                shutil.copytree(source_dir, staging / "data" / name)
+            lock.close()
         manifest = {
             "format": "saps-fernet-backup-v1",
             "files": {
@@ -96,11 +99,22 @@ def create_encrypted_backup(database_url: str, data_dir: Path | str,
         temporary_output.write_bytes(encrypted)
         os.replace(temporary_output, output)
 
+    factory = initialize_database(database_url)
+    try:
+        with factory.begin() as session:
+            begin_write(session)
+            session.add(AuditLog(
+                actor_user_id=actor_user_id, event_type="backup_created",
+                metadata_json=json.dumps({"format": "fernet_zip_v1", "file_count": len(manifest["files"])}, sort_keys=True),
+            ))
+    finally:
+        factory.kw["bind"].dispose()
     return {"path": str(output), "file_count": len(manifest["files"]), "manifest": manifest}
 
 
 def restore_encrypted_backup(database_url: str, data_dir: Path | str,
-                             backup_path: Path | str, key: str | bytes) -> dict:
+                             backup_path: Path | str, key: str | bytes, *,
+                             operator_username: str | None = None) -> dict:
     fernet = _fernet(key)
     backup = Path(backup_path).resolve()
     try:
@@ -147,6 +161,27 @@ def restore_encrypted_backup(database_url: str, data_dir: Path | str,
         source_db = payload / "database" / "saps.db"
         if not source_db.is_file():
             raise ValueError("Backup database is missing")
+        staged_engine = make_engine(f"sqlite:///{source_db.as_posix()}")
+        try:
+            with Session(staged_engine) as session:
+                valid, message = verify_audit_chain(session)
+                if not valid:
+                    raise AuditChainError(f"Backup audit chain is invalid: {message}")
+            with staged_engine.connect() as connection:
+                if connection.exec_driver_sql("PRAGMA integrity_check").scalar() != "ok":
+                    raise ValueError("Backup database failed its integrity check.")
+                if connection.exec_driver_sql("PRAGMA foreign_key_check").first() is not None:
+                    raise ValueError("Backup database contains broken references.")
+        finally:
+            staged_engine.dispose()
+        # Upgrade supported historical backups before returning them to the current application.
+        from scripts.migrate_report_workflow import migrate
+
+        migrate(source_db, cosec=True)
+        for name in ("documents", "vectors"):
+            target_dir = (data_root / name).resolve()
+            if target_dir.parent != data_root or target_dir.name != name:
+                raise ValueError("Unsafe restore target")
         database_path.parent.mkdir(parents=True, exist_ok=True)
         staged_db = database_path.with_suffix(database_path.suffix + ".restore-tmp")
         shutil.copy2(source_db, staged_db)
@@ -166,9 +201,14 @@ def restore_encrypted_backup(database_url: str, data_dir: Path | str,
         valid, message = verify_audit_chain(session)
         if not valid:
             raise AuditChainError(f"Restored audit chain is invalid: {message}")
+        for account_id in session.scalars(select(User.id)).all():
+            revoke_sessions(session, account_id)
         session.add(AuditLog(
             actor_user_id=None, event_type="backup_restored",
-            metadata_json=json.dumps({"file_count": len(manifest["files"]), "chain_before_restore_event": "valid"}, sort_keys=True),
+            metadata_json=json.dumps({
+                "file_count": len(manifest["files"]), "chain_before_restore_event": "valid",
+                "operator_username": operator_username,
+            }, sort_keys=True),
         ))
         session.commit()
         valid, message = verify_audit_chain(session)

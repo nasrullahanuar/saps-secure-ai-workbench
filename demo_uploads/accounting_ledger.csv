@@ -1,0 +1,4 @@
+supplier,invoice_number,currency,posted_amount
+Example Stationery,TRAIN-A,MYR,100.00
+Example Stationery,TRAIN-B,MYR,240.00
+Example Stationery,TRAIN-C,MYR,80.00

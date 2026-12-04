@@ -45,7 +45,7 @@ class NoModelCalls:
         self.calls.append("embed")
         return [[0.1, 0.2] for _ in texts]
 
-    def chat(self, messages, references):
+    def chat(self, messages):
         self.calls.append("chat")
         return ""
 

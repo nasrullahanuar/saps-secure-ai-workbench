@@ -2,7 +2,25 @@
 {% block document_title %}Document | SAPS Secure AI Workbench{% endblock %}
 {% block topbar_title %}Documents / Source view{% endblock %}
 {% block content %}
-  <section class="page-heading"><div><p class="eyebrow">Authorized source</p><h1>{{ document.filename }}</h1><p>Client {{ document.client_id }} - {{ document.service_line | title }}</p></div><a class="btn btn-secondary" href="/dashboard#documents">Back to documents</a></section>
+  <section class="page-heading"><div><p class="eyebrow">Authorized source</p><h1>{{ document.filename }}</h1><p>Client {{ document.client_id }} - {{ document.service_line | title }}</p></div>{% if user.role == "partner" %}<a class="btn btn-secondary" href="/approvals">Approvals</a>{% else %}<a class="btn btn-secondary" href="/dashboard#documents">Back to documents</a>{% endif %}</section>
   <div class="draft-banner">LAB DEMO - SYNTHETIC DATA ONLY</div>
+  {% if user.role == "audit_staff" and document.service_line == "audit" %}
+  <section class="card" id="system-audit">
+    <div class="card-header"><div><h2>System Audit AI</h2><p>Generate preliminary audit procedures from this document.</p></div></div>
+    <div class="card-body">
+      {% set audit_document_id = document.id %}
+      {% set audit_client_id = document.client_id %}
+      {% set audit_service_line = document.service_line %}
+      {% include 'partials/system_audit_form.html' %}
+      {% if audit_error %}<p class="alert alert-error" role="alert">{{ audit_error }}</p>{% endif %}
+      {% if audit_report %}
+        <p>Saved as <a href="/drafts#draft-{{ saved_draft.id }}">draft #{{ saved_draft.id }}</a>. Download is available from the draft register after independent review and approval.</p>
+        {% set report_label = 'Document ' ~ document.id ~ ' · Client ' ~ document.client_id ~ ' · ' ~ (document.service_line | title) %}
+        {% set report_is_draft = true %}
+        {% include 'partials/system_audit_report.html' %}
+      {% endif %}
+    </div>
+  </section>
+  {% endif %}
   <section class="card source-view"><div class="card-header"><div><h2>Redacted document text</h2><p>Source contents remain within the authorized client/service-line scope.</p></div>{% set classification = document.classification %}{% include 'partials/classification_badge.html' %}</div><div class="card-body"><pre>{{ content }}</pre></div></section>
 {% endblock %}

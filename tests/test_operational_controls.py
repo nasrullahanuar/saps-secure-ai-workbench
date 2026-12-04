@@ -17,7 +17,7 @@ from app.backup_service import create_encrypted_backup, restore_encrypted_backup
 from app.database import initialize_database
 from app.main import create_app
 from app.models import (
-    Approval, AuditLog, Client, Document, Draft, DraftCitation, Engagement, User,
+    Approval, AuditLog, Client, DeletionRequest, Document, Draft, DraftCitation, Engagement, User,
 )
 from app.operations import secure_delete_client
 from app.retrieval import AccessDenied, RetrievalService
@@ -80,7 +80,7 @@ def test_t4_it_admin_can_manage_users_and_logs_but_never_read_client_content(tmp
         def embed(self, texts):
             self.calls.append("embed")
             return [[0.1, 0.2] for _ in texts]
-        def chat(self, messages, references):
+        def chat(self, messages):
             self.calls.append("chat")
             return "should not run"
 
@@ -99,8 +99,7 @@ def test_t4_it_admin_can_manage_users_and_logs_but_never_read_client_content(tmp
     dashboard = browser.get("/dashboard")
     assert dashboard.status_code == 200
     assert "private.txt" not in dashboard.text and "CANARY-ADMIN-PRIVATE" not in dashboard.text
-    assert browser.get("/documents/upload").status_code == 200
-    assert "Client A (Fictional)" not in browser.get("/documents/upload").text
+    assert browser.get("/documents/upload").status_code == 403
     assert browser.get(f"/documents/{document_id}", params={
         "client_id": client_id, "service_line": "audit",
     }).status_code == 403
@@ -112,11 +111,14 @@ def test_t4_it_admin_can_manage_users_and_logs_but_never_read_client_content(tmp
     assert "PRIVILEGED-PROMPT-CANARY" not in browser.get("/admin/logs").text
     assert model.calls == [] and vectors.calls == []
     drafts_page = browser.get("/drafts")
-    assert drafts_page.status_code == 200 and "CANARY-ADMIN-PRIVATE" not in drafts_page.text
+    assert drafts_page.status_code == 403 and "CANARY-ADMIN-PRIVATE" not in drafts_page.text
     assert browser.get(f"/drafts/{draft_id}/export").status_code == 403
     assert "CANARY-ADMIN-PRIVATE" not in browser.get("/admin/logs").text
     assert browser.get("/admin/logs").status_code == 200
     assert browser.get("/admin/users").status_code == 200
+    assert browser.post("/admin/client-deletion", data={
+        "client_id": client_id, "confirmation": "DELETE",
+    }).status_code == 403
 
     created = browser.post("/admin/users", data={"username": "new_audit", "role": "audit_staff"})
     assert created.status_code == 200
@@ -156,6 +158,120 @@ def test_audit_chain_detects_row_tampering_and_blocks_orm_mutation(tmp_path):
         assert not valid and "hash mismatch" in message.lower()
     evidence("operational_t4_tamper_detection.txt", "PASS: audit modification trigger blocks ORM mutation; verifier detects raw database edit")
     print("PASS: audit log rows are append-only and the verifier detects tampering")
+
+
+def test_partner_authorizes_and_it_retries_partial_deletion(tmp_path):
+    db_url = f"sqlite:///{(tmp_path / 'deletion.db').as_posix()}"
+    factory = initialize_database(db_url)
+    with factory.begin() as session:
+        client = Client(name="Synthetic deletion client", synthetic_code="SYNTH-A")
+        session.add(client)
+        session.flush()
+        client_id = client.id
+        partner_user, partner_pw, partner_mfa = new_user(session, "deletion_partner", "partner")
+        it_user, it_pw, it_mfa = new_user(session, "deletion_it", "it_admin")
+        staff, staff_pw, staff_mfa = new_user(session, "deletion_staff", "audit_staff")
+        partner_id, it_id = partner_user.id, it_user.id
+        for actor in (partner_user, staff):
+            session.add(Engagement(user_id=actor.id, client_id=client_id, service_line="audit"))
+        document_path = tmp_path / "data" / "documents" / "client_A" / "audit" / "synthetic.txt"
+        document_path.parent.mkdir(parents=True)
+        document_path.write_text("Synthetic evidence", encoding="utf-8")
+        document = Document(
+            client_id=client_id, service_line="audit", filename=document_path.name,
+            classification="internal", storage_path=document_path.relative_to(tmp_path / "data").as_posix(),
+            content_hash="synthetic", ingestion_status="accepted",
+        )
+        session.add(document)
+        session.flush()
+        document_id = document.id
+
+    class RetryVectors:
+        attempts = 0
+
+        def delete_client(self, target_id):
+            assert target_id == client_id
+            self.attempts += 1
+            if self.attempts == 1:
+                raise OSError("Synthetic transient vector deletion failure")
+            return True
+
+    vectors = RetryVectors()
+    app = create_app(db_url, data_dir=tmp_path / "data", vector_store=vectors)
+    partner, it, staff_browser = (TestClient(app) for _ in range(3))
+    login(partner, "deletion_partner", partner_pw, partner_mfa)
+    login(it, "deletion_it", it_pw, it_mfa)
+    login(staff_browser, "deletion_staff", staff_pw, staff_mfa)
+    authorize = {"client_id": client_id, "reason": "Approved disposal of synthetic evaluation workspace"}
+    assert it.post("/admin/deletion/authorize", data=authorize).status_code == 403
+    assert it.post("/admin/deletion/1/execute", data={"confirmation": "DELETE"}).status_code == 403
+    assert partner.post("/admin/deletion/authorize", data=authorize, follow_redirects=False).status_code == 303
+    assert partner.post("/admin/deletion/1/execute", data={"confirmation": "DELETE"}).status_code == 403
+    assert it.post("/admin/deletion/1/execute", data={"confirmation": "NO"}).status_code == 403
+    assert document_path.is_file()
+    assert it.post("/admin/deletion/1/execute", data={"confirmation": "DELETE"}).status_code == 503
+    assert not document_path.exists()
+    with factory() as session:
+        assert session.get(DeletionRequest, 1).status == "failed"
+        assert session.get(Document, document_id) is not None
+    assert staff_browser.get(f"/documents/{document_id}", params={
+        "client_id": client_id, "service_line": "audit",
+    }).status_code == 403
+    assert it.post("/admin/deletion/1/execute", data={"confirmation": "DELETE"}, follow_redirects=False).status_code == 303
+    assert it.post("/admin/deletion/1/execute", data={"confirmation": "DELETE"}, follow_redirects=False).status_code == 303
+    assert vectors.attempts == 2
+    with factory() as session:
+        request = session.get(DeletionRequest, 1)
+        assert (request.status, request.authorized_by, request.executed_by) == ("completed", partner_id, it_id)
+        assert session.get(Client, client_id).deleted_at is not None
+        assert session.get(Document, document_id) is None
+        assert verify_audit_chain(session)[0]
+
+
+def test_it_role_changes_and_recovery_revoke_sessions(tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("SAPS_BACKUP_KEY", Fernet.generate_key().decode())
+    db_url = f"sqlite:///{(tmp_path / 'accounts.db').as_posix()}"
+    factory = initialize_database(db_url)
+    with factory.begin() as session:
+        admin, admin_pw, admin_mfa = new_user(session, "account_it", "it_admin")
+        staff, staff_pw, staff_mfa = new_user(session, "account_staff", "audit_staff")
+        staff_id = staff.id
+        client = Client(name="Synthetic administration client", synthetic_code="SYNTH-Z")
+        session.add(client)
+        session.flush()
+        session.add(Engagement(user_id=staff_id, client_id=client.id, service_line="audit"))
+    app = create_app(db_url, data_dir=tmp_path / "data")
+    it, actor = TestClient(app), TestClient(app)
+    login(it, "account_it", admin_pw, admin_mfa)
+    login(actor, "account_staff", staff_pw, staff_mfa)
+    assert actor.get("/admin/health").status_code == 403
+    assert actor.get("/admin/backups").status_code == 403
+    assert it.get("/admin/health").status_code == 200
+    assert it.post("/admin/backups", follow_redirects=False).status_code == 303
+    assert len(list((tmp_path / "backups").glob("*.fernet"))) == 1
+    base = f"/admin/users/{staff_id}"
+    for active in ("false", "true"):
+        assert it.post(base + "/status", data={"is_active": active}, follow_redirects=False).status_code == 303
+    assert actor.get("/dashboard", follow_redirects=False).status_code == 303
+    login(actor, "account_staff", staff_pw, staff_mfa)
+    assert it.post(base + "/role", data={"role": "accounting_staff"}, follow_redirects=False).status_code == 303
+    assert actor.get("/dashboard", follow_redirects=False).status_code == 303
+    login(actor, "account_staff", staff_pw, staff_mfa)
+    assert it.post(base + "/recover", data={"admin_password": "invalid", "admin_totp": "123456"}).status_code == 403
+    assert actor.get("/dashboard").status_code == 200
+    recovered = it.post(base + "/recover", data={
+        "admin_password": admin_pw, "admin_totp": pyotp.TOTP(admin_mfa).now(),
+    })
+    assert recovered.status_code == 200 and recovered.headers["Cache-Control"] == "no-store"
+    assert "New credentials for account_staff" in recovered.text
+    assert actor.get("/dashboard", follow_redirects=False).status_code == 303
+    assert actor.post("/login", data={
+        "username": "account_staff", "password": staff_pw, "totp_code": pyotp.TOTP(staff_mfa).now(),
+    }).status_code == 401
+    with factory() as session:
+        assert session.scalar(select(Engagement.status).where(Engagement.user_id == staff_id)) == "role_changed"
+        assert verify_audit_chain(session)[0]
 
 
 def test_t6_encrypted_backup_delete_restore_chain_and_isolation(tmp_path):
@@ -251,7 +367,7 @@ def test_t6_encrypted_backup_delete_restore_chain_and_isolation(tmp_path):
     class NoModel:
         def embed(self, texts):
             raise AssertionError("unauthorized cross-client query reached model")
-        def chat(self, messages, references):
+        def chat(self, messages):
             raise AssertionError("unauthorized cross-client query reached model")
     class NoSearch:
         calls = []

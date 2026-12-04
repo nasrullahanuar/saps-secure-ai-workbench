@@ -2,7 +2,57 @@
 {% block document_title %}Approvals | SAPS Secure AI Workbench{% endblock %}
 {% block topbar_title %}Workspace / Independent review{% endblock %}
 {% block content %}
-  <section class="page-heading"><div><p class="eyebrow">Assigned work only</p><h1>Review and approval queue</h1><p>You may review drafts only when assigned to the same client and service line. Preparers cannot review or approve their own work.</p></div></section>
-  <div class="draft-banner">AI-generated draft - not audit evidence / not an approved entry / not a filed document</div>
-  {% if drafts %}{% for draft in drafts %}<article class="card draft-card"><div class="card-header"><div><p class="eyebrow">{{ draft.service_line | title }} · {{ draft.draft_type | replace('_', ' ') | title }}</p><h2>Draft #{{ draft.id }}</h2></div><span class="badge {% if draft.status == 'reviewed' %}badge-info{% else %}badge-warning{% endif %}">{{ draft.status | title }}</span></div><div class="card-body"><pre class="workflow-output">{{ draft.content }}</pre><p class="field-hint">Prepared by user #{{ draft.prepared_by }}. Validate every claim against its citations in the Drafts page.</p>{% if draft.status == 'draft' %}<form method="post" action="/drafts/{{ draft.id }}/review" class="workflow-form" hx-boost="false"><label class="field"><span>Review comments</span><textarea class="input" name="comments" rows="2" maxlength="2000"></textarea></label><button class="btn btn-secondary" type="submit">Mark reviewed</button></form>{% elif draft.status == 'reviewed' %}<form method="post" action="/drafts/{{ draft.id }}/approve" class="workflow-form" hx-boost="false"><label class="field"><span>Approval comments</span><textarea class="input" name="comments" rows="2" maxlength="2000"></textarea></label><button class="btn btn-primary" type="submit">Approve draft</button></form>{% endif %}</div></article>{% endfor %}{% else %}<div class="empty-state"><strong>No drafts awaiting your review</strong>Only pending drafts from engagements assigned to you appear in this queue.</div>{% endif %}
+  <section class="page-heading"><div><h1>Approvals</h1><p>Review submitted reports and evidence from your assigned engagements.</p></div></section>
+  <nav class="draft-actions" aria-label="Report departments">
+    <a class="btn btn-secondary" href="/approvals" {% if not department %}aria-current="page"{% endif %}>All reports</a>
+    {% for key, name in departments.items() %}
+      <a class="btn btn-secondary" href="/approvals?department={{ key }}" {% if key == department %}aria-current="page"{% endif %}>{{ name }}</a>
+    {% endfor %}
+  </nav>
+  {% for draft in drafts %}
+    {% set version = versions[draft.id][0] %}
+    <article class="card draft-card" id="draft-{{ draft.id }}">
+      <div class="card-header">
+        <div><p class="eyebrow">{{ departments[draft.service_line] }}</p><h2>Report #{{ draft.id }} &middot; Version {{ version.number }}</h2></div>
+        <span class="badge badge-info">{{ "Pending Approval" if draft.service_line == "cosec" and draft.status == "submitted" else status_labels.get(draft.status, draft.status | title) }}</span>
+      </div>
+      <div class="card-body">
+        {% if draft.id in audit_reports %}
+          {% set audit_report = audit_reports[draft.id] %}
+          {% set report_is_draft = true %}
+          {% include 'partials/system_audit_report.html' %}
+        {% elif draft.draft_type == cosec_report_type %}
+          {% set cosec_content = version.content %}
+          {% include "partials/cosec_report.html" %}
+        {% else %}
+          <pre class="workflow-output">{{ version.content }}</pre>
+        {% endif %}
+        <p class="field-hint">Prepared by user #{{ draft.prepared_by }}</p>
+        {% for citation in version.citations %}
+          <div class="source-card">
+            <a href="/documents/{{ citation.document_id }}?client_id={{ draft.client_id }}&amp;service_line={{ draft.service_line }}">{{ citation.chunk_id }}</a>
+            <pre>{{ citation.source_excerpt }}</pre>
+          </div>
+        {% endfor %}
+        {% include 'partials/report_history.html' %}
+        {% if draft.status == 'submitted' %}
+          <form method="post" action="/drafts/{{ draft.id }}/review" hx-boost="false">
+            <input type="hidden" name="version" value="{{ version.number }}">
+            <button class="btn btn-secondary" type="submit">Start review</button>
+          </form>
+        {% else %}
+          <form method="post" class="workflow-form" hx-boost="false">
+            <input type="hidden" name="version" value="{{ version.number }}">
+            <label class="field"><span>Review comments (required for rejection)</span><textarea class="input" name="comments" rows="3" maxlength="2000"></textarea></label>
+            <div class="draft-actions">
+              <button class="btn btn-primary" type="submit" formaction="/drafts/{{ draft.id }}/approve">Approve report</button>
+              <button class="btn btn-secondary" type="submit" formaction="/drafts/{{ draft.id }}/reject">Reject report</button>
+            </div>
+          </form>
+        {% endif %}
+      </div>
+    </article>
+  {% else %}
+    <div class="empty-state"><strong>No submitted reports awaiting review</strong></div>
+  {% endfor %}
 {% endblock %}

@@ -8,6 +8,7 @@ import sys
 
 from app.backup_service import create_encrypted_backup
 from app.config import get_settings
+from scripts.maintenance_auth import authenticate_it
 
 
 def main() -> int:
@@ -21,7 +22,8 @@ def main() -> int:
     args = parser.parse_args()
     output = args.output or Path("backups") / f"saps-{datetime.now(timezone.utc):%Y%m%dT%H%M%SZ}.fernet"
     try:
-        result = create_encrypted_backup(settings.database_url, settings.data_dir, output, key)
+        actor_id, _ = authenticate_it(settings.database_url, "backup")
+        result = create_encrypted_backup(settings.database_url, settings.data_dir, output, key, actor_user_id=actor_id)
     except Exception as exc:
         print(f"FAIL: backup not created ({type(exc).__name__}: {exc})")
         return 1

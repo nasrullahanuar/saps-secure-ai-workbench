@@ -189,6 +189,11 @@
 .draft-citations .source-card { margin-top: 10px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; }
 .draft-citations pre { margin: 8px 0 0; white-space: pre-wrap; color: var(--text-muted); font-size: 12px; }
 .data-table td { vertical-align: top; }
+#system-audit { margin-bottom: var(--space-5); }
+.audit-report { margin-top: var(--space-4); }
+.audit-report td { min-width: 10rem; }
+.audit-report td:nth-child(7) { min-width: 20rem; }
+.audit-report dt { font-weight: 700; }
 @media (max-width: 900px) { .workflow-grid { grid-template-columns: 1fr; } }
 .source-content { padding: var(--space-4); }
 .source-content pre, .source-view pre { overflow: auto; margin: 0; color: var(--text); font: 12px/1.7 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }

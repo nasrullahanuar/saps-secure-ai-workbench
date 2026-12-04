@@ -22,55 +22,40 @@
         <span><span class="brand-name">SAPS Secure AI<br>Workbench</span><span class="brand-caption">Control workspace</span></span>
       </a>
 
-      <p class="sidebar-section-label">Workspace</p>
-      <nav class="sidebar-nav">
-        <a class="nav-link {% if request.url.path == '/dashboard' %}is-active{% endif %}" href="/dashboard" {% if request.url.path == '/dashboard' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="3" y="3" width="8" height="8" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="11" width="7" height="10" rx="2"/><rect x="3" y="14" width="8" height="7" rx="2"/></svg>Dashboard
-        </a>
-        {% if user.role != 'it_admin' %}<a class="nav-link" href="/dashboard#documents">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v6h5M9 14h6M9 18h6"/></svg>Documents
-        </a>{% endif %}
-        {% if user.role != 'it_admin' %}
-        <a class="nav-link {% if request.url.path == '/documents/upload' %}is-active{% endif %}" href="/documents/upload" {% if request.url.path == '/documents/upload' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg>Upload
-        </a>
-        <a class="nav-link {% if request.url.path == '/search' %}is-active{% endif %}" href="/search" {% if request.url.path == '/search' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6"/></svg>Search / Chat
-        </a>
-        <a class="nav-link {% if request.url.path == '/workflows' %}is-active{% endif %}" href="/workflows" {% if request.url.path == '/workflows' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5h16v14H4zM8 9h8M8 12h8M8 15h5"/></svg>Workflows
-        </a>
-        <a class="nav-link {% if request.url.path == '/drafts' %}is-active{% endif %}" href="/drafts" {% if request.url.path == '/drafts' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M7 3h7l5 5v13H7a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2Z"/><path d="M14 3v6h5M9 14h6M9 18h4"/></svg>Drafts
-        </a>
-        <a class="nav-link {% if request.url.path == '/approvals' %}is-active{% endif %}" href="/approvals" {% if request.url.path == '/approvals' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="m8 12 2.5 2.5L16 9"/></svg>Approvals
-        </a>
+      {% set module = staff_modules.get(user.role) %}
+      {% set active_path = request.url.path %}
+      <nav class="sidebar-nav" aria-label="Workspace navigation">
+        <a class="nav-link {% if active_path == '/dashboard' %}is-active{% endif %}" href="/dashboard"
+           {% if active_path == '/dashboard' %}aria-current="page"{% endif %}>{{ dashboard_titles.get(user.role, "Dashboard") }}</a>
+        {% if user.role == "cosec_staff" %}
+          {% set nav = [
+            ("/cosec/engagements", "CoSec Engagements"), ("/cosec/documents", "Corporate Documents"),
+            ("/documents/upload", "Upload Documents"), ("/cosec/ai", "CoSec AI"),
+            ("/cosec/calendar", "Compliance Calendar"), ("/search", "Search / Chat"),
+            ("/drafts", "My Drafts"), ("/cosec/approval-status", "Approval Status"),
+            ("/cosec/approved-reports", "Approved Reports"),
+          ] %}
+        {% elif module %}
+          {% set nav = [
+            ("/dashboard#documents", module.documents), ("/documents/upload", "Upload"),
+            ("/ai/" ~ module.slug, module.title), ("/search", "Search / Chat"), ("/drafts", "My Drafts"),
+          ] %}
+        {% elif user.role == "partner" %}
+          {% set nav = [
+            ("/approvals", "Approvals"), ("/drafts", "Approved Reports"), ("/admin/engagements", "Engagements"),
+            ("/admin/independence", "Independence"), ("/admin/deletion", "Deletion Requests"),
+          ] %}
+        {% else %}
+          {% set nav = [
+            ("/admin/users", "User Management"), ("/admin/logs", "System Logs"), ("/admin/health", "System Health"),
+            ("/admin/backups", "Backup & Recovery"), ("/admin/deletion", "Secure Deletion"),
+          ] %}
         {% endif %}
-        {% if user.role == 'partner' %}
-        <a class="nav-link {% if request.url.path.startswith('/admin/engagements') %}is-active{% endif %}" href="/admin/engagements" {% if request.url.path.startswith('/admin/engagements') %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20a7 7 0 0 1 14 0M19 5l1 1-1 1"/></svg>Independence
-        </a>
-        {% endif %}
-        {% if user.role == 'it_admin' %}
-        <a class="nav-link {% if request.url.path == '/admin/logs' %}is-active{% endif %}" href="/admin/logs" {% if request.url.path == '/admin/logs' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 5h16M4 10h16M4 15h10M4 20h8"/></svg>System logs
-        </a>
-        {% elif user.role == 'partner' %}
-        <span class="nav-link is-disabled" aria-disabled="true" title="Available in a later phase">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 19V5m0 14h16"/><path d="m7 15 4-4 3 2 5-6"/></svg>Audit Log<span class="nav-soon">Later</span>
-        </span>
-        {% endif %}
-        {% if user.role == 'it_admin' %}
-        <a class="nav-link {% if request.url.path == '/admin/users' %}is-active{% endif %}" href="/admin/users" {% if request.url.path == '/admin/users' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="8" r="3"/><path d="M5 20a7 7 0 0 1 14 0M19 5l1 1-1 1"/></svg>User management
-        </a>
-        {% endif %}
-        {% if user.role in ['partner', 'it_admin'] %}
-        <a class="nav-link {% if request.url.path == '/admin/deletion' %}is-active{% endif %}" href="/admin/deletion" {% if request.url.path == '/admin/deletion' %}aria-current="page"{% endif %}>
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 14h10l1-14M9 7V4h6v3"/></svg>Secure deletion
-        </a>
-        {% endif %}
+        {% for url, title in nav %}
+          {% set active = active_path == url or active_path.startswith(url ~ '/') %}
+          <a class="nav-link {% if active %}is-active{% endif %}" href="{{ url }}"
+             {% if active %}aria-current="page"{% endif %}>{{ title }}</a>
+        {% endfor %}
       </nav>
 
       <div class="sidebar-bottom">
@@ -87,8 +72,8 @@
           <span class="topbar-title">{% block topbar_title %}Secure workspace{% endblock %}</span>
         </div>
         <div class="topbar-actions">
-          <span class="mfa-label"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>MFA verified</span>
-          <span class="role-badge">Role: {{ user.role }}</span>
+          {% if not mfa_required(request) %}<span class="mfa-label">Local demo mode &middot; MFA disabled</span>{% else %}<span class="mfa-label"><svg viewBox="0 0 20 20" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m4 10 4 4 8-8"/></svg>MFA verified</span>{% endif %}
+          <span class="role-badge">{{ role_titles[user.role] }}</span>
           <button class="btn-icon" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch theme">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
           </button>

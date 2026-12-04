@@ -63,7 +63,7 @@ class SafeModel:
         self.embedded_texts.extend(texts)
         return [[0.1, 0.2] for _ in texts]
 
-    def chat(self, messages, references):
+    def chat(self, messages):
         self.calls.append("chat")
         self.messages.extend(messages)
         return self.answer or f"- Synthetic source summary [D{self.document_id}:C0]"

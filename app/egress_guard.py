@@ -2,7 +2,6 @@
 
 import ipaddress
 import socket
-import sys
 from typing import Any
 
 
@@ -54,8 +53,6 @@ def install_egress_guard() -> None:
     original_create_connection = socket.create_connection
     original_getaddrinfo = socket.getaddrinfo
     original_sendto = socket.socket.sendto
-    original_gethostbyname = socket.gethostbyname
-    original_gethostbyname_ex = socket.gethostbyname_ex
 
     def guarded_connect(sock, address):
         check_address(address)
@@ -77,51 +74,9 @@ def install_egress_guard() -> None:
         check_address(address)
         return original_sendto(sock, data, address, *args, **kwargs)
 
-    def guarded_gethostbyname(host):
-        check_address((host, 0))
-        return original_gethostbyname(host)
-
-    def guarded_gethostbyname_ex(host):
-        check_address((host, 0))
-        return original_gethostbyname_ex(host)
-
-    socket.gethostbyname = guarded_gethostbyname
-    socket.gethostbyname_ex = guarded_gethostbyname_ex
     socket.socket.connect = guarded_connect
     socket.socket.connect_ex = guarded_connect_ex
     socket.create_connection = guarded_create_connection
     socket.getaddrinfo = guarded_getaddrinfo
     socket.socket.sendto = guarded_sendto
-    if hasattr(socket.socket, "sendmsg"):
-        original_sendmsg = socket.socket.sendmsg
-
-        def guarded_sendmsg(sock, buffers, ancdata=(), flags=0, address=None):
-            if address is not None:
-                check_address(address)
-                return original_sendmsg(sock, buffers, ancdata, flags, address)
-            return original_sendmsg(sock, buffers, ancdata, flags)
-
-        socket.socket.sendmsg = guarded_sendmsg
-    if sys.platform == "win32":
-        _guard_windows_async_sockets()
     _installed = True
-
-
-def _guard_windows_async_sockets() -> None:
-    """Windows asyncio calls ConnectEx directly and never reaches socket.connect."""
-    from asyncio.windows_events import IocpProactor
-
-    original_connect = IocpProactor.connect
-    original_sendto = IocpProactor.sendto
-
-    def guarded_connect(proactor, conn, address):
-        check_address(address)
-        return original_connect(proactor, conn, address)
-
-    def guarded_sendto(proactor, conn, buf, flags=0, addr=None):
-        if addr is not None:
-            check_address(addr)
-        return original_sendto(proactor, conn, buf, flags, addr)
-
-    IocpProactor.connect = guarded_connect
-    IocpProactor.sendto = guarded_sendto

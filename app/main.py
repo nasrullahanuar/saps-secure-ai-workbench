@@ -1,7 +1,12 @@
-"""Local SAPS demo: password + TOTP login and a small assignment dashboard."""
+"""Local SAPS demo: role-based workspaces with optional local demo MFA."""
 
+from datetime import date
+from functools import partial
 from pathlib import Path
+import csv
+import os
 import hashlib
+from ipaddress import ip_address
 import json
 import re
 import secrets
@@ -9,40 +14,55 @@ import time
 from uuid import uuid4
 
 import pyotp
+from pydantic import ValidationError
 
 from app.egress_guard import install_egress_guard
 
 install_egress_guard()
 
-from fastapi import Depends, FastAPI, File, Form, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import and_, func, select
-from sqlalchemy.orm import Session, sessionmaker
+from sqlalchemy.orm import Session, aliased, sessionmaker
 from starlette.middleware.sessions import SessionMiddleware
+from starlette.concurrency import run_in_threadpool
 
-from app.auth import UNKNOWN_USER_HASH, hash_password, matching_totp_step, verify_password
+from app.auth import hash_password, revoke_sessions, session_generation, verify_credentials
 from app.audit_chain import verify_audit_chain
+from app.backup_service import create_encrypted_backup
 from app.config import get_settings
-from app.database import initialize_database
+from app.cosec import (
+    DEADLINE_SOURCES, REPORT_TYPE as COSEC_REPORT, business_today, corporate_dates,
+    cosec_report, document_kind, report_sections, task_status,
+)
+from app.database import begin_write, initialize_database
+from app.department_reports import accounting_analysis, accounting_checks, compliance_report
+from app.document_extraction import ExtractionError, SUPPORTED_SUFFIXES, extract_text
 from app.models import (
-    Approval, AuditLog, Client, Document, Draft, DraftCitation, Engagement,
-    IndependenceReview, User,
+    Approval, AuditLog, Client, ComplianceTask, CorporateDocumentProfile, DeletionRequest, Document, Draft, DraftCitation, Engagement,
+    IndependenceReview, ReportReviewVersion, ReportVersion, User,
 )
 from app.models import utc_now
-from app.login_guard import LoginGuard
-from app.operations import secure_delete_client
+from app.permissions import (
+    BUSINESS_ROLES, ROLES, SERVICE_LINES, STAFF_ROLES, STAFF_SERVICE, allows_service, assigned_client, client_available, staff_report,
+)
 from app.ollama_client import LocalOllamaClient
+from app.operations import secure_delete_client
 from app.retrieval import AccessDenied, ChatResult, CrossScopeCanary, PromptBlocked, RetrievalService
+from app.report_workflow import (
+    REVIEWABLE, STATUS_LABELS, SUBMITTABLE, current_version, scoped_citations, snapshot,
+    transition, validate_report,
+)
 from app.scanner import scan_text
+from app.system_audit import AuditReport, InvalidAuditReport, MAX_AUDIT_BYTES, analyze_document
 from app.vector_store import ChromaVectorStore
-from app.web_security import add_web_security
-from app.workflow_policy import WORKFLOWS, cited_references, valid_cited_claim_lines
+from app.workflow_policy import MODULE_SERVICES, MODULES, WORKFLOWS, cited_references, valid_cited_claim_lines
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 MAX_UPLOAD_BYTES = 1_048_576
-SERVICE_LINES = {"audit", "accounting", "cosec"}
+SYSTEM_AUDIT_DRAFT = "system_audit_procedures"
 
 
 def create_app(
@@ -54,6 +74,8 @@ def create_app(
     vector_store=None,
 ) -> FastAPI:
     settings = get_settings()
+    active_database_url = database_url or settings.database_url
+    backup_root = Path("backups").resolve()
     timeout = session_timeout_seconds or settings.session_timeout_seconds
     # Random fallback is process-local; configure .env for stable sessions across restarts.
     configured_secret = session_secret or settings.session_secret
@@ -65,18 +87,39 @@ def create_app(
     local_vectors = vector_store or ChromaVectorStore(storage_root / "vectors")
     retrieval_service = RetrievalService(storage_root, local_vectors, local_ollama)
     factory: sessionmaker[Session] = initialize_database(database_url)
-    application = FastAPI(title="SAPS Local Lab", docs_url=None, redoc_url=None, openapi_url=None)
+    application = FastAPI(title="SAPS Local Lab")
     application.add_middleware(
         SessionMiddleware,
         secret_key=secret_key,
         max_age=timeout,
-        same_site="strict",
+        same_site="lax",
         https_only=False,
     )
-    add_web_security(application)
-    login_guard = LoginGuard()
     application.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    def is_loopback(host: str | None) -> bool:
+        try:
+            return ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    def mfa_required(request: Request) -> bool:
+        if settings.mfa_required or request.client is None or not is_loopback(request.client.host):
+            return True
+        hostname = request.url.hostname
+        return hostname != "localhost" and not is_loopback(hostname)
+
+    templates.env.tests["contains_pipe"] = lambda text: " | " in text
+    templates.env.globals.update(
+        mfa_required=mfa_required,
+        cosec_sections=report_sections,
+        staff_modules={role: MODULES[service] for role, service in STAFF_SERVICE.items()},
+        dashboard_titles={"partner": "Management Dashboard", "it_admin": "System Dashboard"},
+        role_titles={
+            "partner": "Partner", "audit_staff": "Audit Staff", "accounting_staff": "Accounting Staff",
+            "cosec_staff": "Company Secretarial Staff", "it_admin": "IT Administrator",
+        },
+    )
 
     def db_session():
         with factory() as session:
@@ -85,31 +128,37 @@ def create_app(
     def current_user(request: Request, session: Session) -> User | None:
         user_id = request.session.get("user_id")
         last_activity = request.session.get("last_activity")
-        if not user_id or not last_activity or time.time() - int(last_activity) > timeout:
+        mfa_verified = request.session.get("mfa_verified") is True
+        authenticated = mfa_verified or (
+            not mfa_required(request) and request.session.get("password_authenticated") is True
+        )
+        if (not authenticated or not user_id or not last_activity
+                or time.time() - int(last_activity) > timeout):
             request.session.clear()
             return None
         user = session.get(User, int(user_id))
-        if user is None or not user.is_active:
+        if (user is None or not user.is_active or user.role not in ROLES
+                or request.session.get("generation") != session_generation(session, user.id)):
             request.session.clear()
             return None
         request.session["last_activity"] = int(time.time())
         return user
 
-    def user_engagement_choices(session: Session, user_id: int) -> list[dict]:
-        if session.scalar(select(User.role).where(User.id == user_id)) == "it_admin":
+    def user_engagement_choices(session: Session, user: User) -> list[dict]:
+        if user.role not in BUSINESS_ROLES:
             return []
         rows = session.execute(
-            select(Client.id, Client.name, Engagement.service_line)
+            select(Client.id, Client.name, Client.synthetic_code, Engagement.service_line)
             .join(Engagement, Engagement.client_id == Client.id)
-            .where(Engagement.user_id == user_id, Engagement.status == "active")
+            .where(Engagement.user_id == user.id, Engagement.status == "active", client_available())
             .order_by(Client.name, Engagement.service_line)
         ).all()
         return [
-            {"client_id": client_id, "client_name": name, "service_line": service_line}
-            for client_id, name, service_line in rows
+            {"client_id": client_id, "client_name": name, "code": code, "service_line": service_line}
+            for client_id, name, code, service_line in rows if allows_service(user.role, service_line)
         ]
 
-    def audit_event(session: Session, user_id: int, event_type: str, metadata: dict) -> None:
+    def audit_event(session: Session, user_id: int | None, event_type: str, metadata: dict) -> None:
         session.add(AuditLog(
             actor_user_id=user_id,
             event_type=event_type,
@@ -117,8 +166,35 @@ def create_app(
         ))
         session.commit()
 
+    def require_roles(roles):
+        def authorize(request: Request, session: Session = Depends(db_session)) -> User:
+            action = {"route": request.scope["route"].path, "method": request.method}
+            user = current_user(request, session)
+            if user is None:
+                audit_event(session, None, "access_denied", {**action, "reason": "invalid_session"})
+                raise HTTPException(status_code=303, headers={"Location": "/login"})
+            if user.role not in roles:
+                audit_event(session, user.id, "access_denied", {**action, "reason": "role"})
+                raise HTTPException(status_code=403, detail="Access denied")
+            return user
+
+        return authorize
+
+    require_user = require_roles(ROLES)
+    require_staff = require_roles(STAFF_ROLES)
+    require_partner = require_roles({"partner"})
+    require_it = require_roles({"it_admin"})
+    require_cosec = require_roles({"cosec_staff"})
+    require_business = require_roles(BUSINESS_ROLES)
+    require_audit = require_roles({"audit_staff"})
+    require_deletion_access = require_roles({"partner", "it_admin"})
+
     def save_ai_draft(session: Session, user: User, client_id: int, service_line: str,
                       draft_type: str, result: ChatResult) -> Draft:
+        begin_write(session)
+        if assigned_client(session, user, client_id, service_line) is None:
+            audit_event(session, user.id, "access_denied", {"action": "save_draft", "reason": "assignment"})
+            raise AccessDenied
         if not result.sources or not valid_cited_claim_lines(result.answer, result.sources):
             raise ValueError("The local model response did not cite every claim to an authorized source.")
         output_scan = scan_text(result.answer)
@@ -155,23 +231,12 @@ def create_app(
 
     def authorized_draft(session: Session, user: User, draft_id: int) -> Draft | None:
         # Read scope metadata first. Do not load draft content until engagement access is confirmed.
-        if user.role == "it_admin":
-            audit_event(session, user.id, "draft_access_denied", {
-                "draft_id": draft_id, "reason": "privileged_role_has_no_client_content_access",
-            })
-            raise AccessDenied
         scope = session.execute(select(
             Draft.client_id, Draft.service_line,
         ).where(Draft.id == draft_id)).first()
         if scope is None:
             return None
-        assigned = session.scalar(select(Engagement.id).where(
-            Engagement.user_id == user.id,
-            Engagement.client_id == scope.client_id,
-            Engagement.service_line == scope.service_line,
-            Engagement.status == "active",
-        ))
-        if assigned is None:
+        if assigned_client(session, user, scope.client_id, scope.service_line) is None:
             audit_event(session, user.id, "draft_access_denied", {
                 "draft_id": draft_id, "client_id": scope.client_id,
                 "service_line": scope.service_line,
@@ -180,8 +245,8 @@ def create_app(
         return session.get(Draft, draft_id)
 
     @application.get("/", response_class=HTMLResponse)
-    def home(request: Request):
-        if request.session.get("user_id"):
+    def home(request: Request, session: Session = Depends(db_session)):
+        if current_user(request, session) is not None:
             return RedirectResponse("/dashboard", status_code=303)
         return RedirectResponse("/login", status_code=303)
 
@@ -196,120 +261,343 @@ def create_app(
 
     @application.get("/login", response_class=HTMLResponse)
     def login_page(request: Request):
-        return templates.TemplateResponse(request, "login.html", {"error": None})
+        return login_response(request)
+
+    def login_response(request: Request, error: str | None = None):
+        return templates.TemplateResponse(request, "login.html", {"error": error},
+                                          status_code=401 if error else 200,
+                                          headers={"Cache-Control": "no-store"})
 
     @application.post("/login", response_class=HTMLResponse)
     def login(
         request: Request,
-        username: str = Form(..., max_length=80),
-        password: str = Form(..., max_length=256),
-        totp_code: str = Form(..., max_length=12),
+        username: str = Form(""),
+        password: str = Form(""),
+        totp_code: str = Form(""),
         session: Session = Depends(db_session),
     ):
-        if login_guard.is_locked(username):
-            session.add(AuditLog(event_type="login_locked", metadata_json='{"method":"password_totp"}'))
-            session.commit()
-            return templates.TemplateResponse(
-                request, "login.html", {"error": "Too many failed attempts. Wait five minutes and try again."},
-                status_code=429,
-            )
+        require_mfa = mfa_required(request)
         user = session.scalar(select(User).where(User.username == username, User.is_active.is_(True)))
-        password_ok = verify_password(user.password_hash if user else UNKNOWN_USER_HASH, password)
-        step = matching_totp_step(user.totp_secret, totp_code) if user and password_ok else None
-        valid = step is not None and login_guard.claim_totp_step(user.id, step)
-        if valid:
-            login_guard.record_success(username)
-        else:
-            login_guard.record_failure(username)
+        valid = bool(user and user.role in ROLES and password and
+                     verify_credentials(user, password, totp_code, mfa_required=require_mfa))
         session.add(AuditLog(
             actor_user_id=user.id if user and valid else None,
             event_type="login_success" if valid else "login_denied",
-            metadata_json='{"method":"password_totp"}',
+            metadata_json=json.dumps({"method": "password_totp" if require_mfa else "password_only_demo"}),
         ))
         session.commit()
         if not valid:
-            return templates.TemplateResponse(
-                request, "login.html", {"error": "Login failed. Check your credentials and one-time code."},
-                status_code=401,
-            )
+            hint = "Check your username, password, and authenticator code." if require_mfa else "Check your username and password."
+            return login_response(request, f"Login failed. {hint}")
 
         request.session.clear()
-        request.session.update({"user_id": user.id, "last_activity": int(time.time())})
+        request.session.update({
+            "user_id": user.id, "password_authenticated": True, "mfa_verified": require_mfa,
+            "last_activity": int(time.time()),
+            "generation": session_generation(session, user.id),
+        })
         return RedirectResponse("/dashboard", status_code=303)
 
-    @application.get("/dashboard", response_class=HTMLResponse)
-    def dashboard(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
+    def scoped_document_list(session: Session, user: User, choices: list[dict]):
+        return session.scalars(
+            select(Document).where(
+                Document.client_id.in_([choice["client_id"] for choice in choices]),
+                Document.service_line == STAFF_SERVICE[user.role],
+                Document.ingestion_status.in_(("accepted", "redacted")),
+            ).order_by(Document.created_at.desc(), Document.id.desc())
+        ).all()
 
-        rows = [] if user.role == "it_admin" else session.execute(
-            select(Client.name, Client.synthetic_code, Engagement.service_line)
-            .join(Engagement, Engagement.client_id == Client.id)
-            .where(Engagement.user_id == user.id, Engagement.status == "active")
-            .order_by(Client.name, Engagement.service_line)
-        ).all()
+    @application.get("/dashboard", response_class=HTMLResponse)
+    def dashboard(request: Request, session: Session = Depends(db_session), user: User = Depends(require_user)):
+        if user.role == "it_admin":
+            chain_valid, chain_message = verify_audit_chain(session)
+            stats = [
+                {"label": "Active accounts", "value": session.scalar(select(func.count(User.id)).where(User.is_active.is_(True))),
+                 "url": "/admin/users"},
+                {"label": "Pending deletions", "value": session.scalar(select(func.count(DeletionRequest.id))
+                 .where(DeletionRequest.status != "completed")), "url": "/admin/deletion"},
+                {"label": "Audit chain", "value": "Valid" if chain_valid else "Check required", "url": "/admin/logs"},
+            ]
+            return templates.TemplateResponse(request, "system_dashboard.html", {
+                "user": user, "stats": stats, "chain_message": chain_message,
+            })
+
+        choices = user_engagement_choices(session, user)
+        if user.role == "cosec_staff":
+            return cosec_dashboard(request, session, user, choices)
         assignments = [
-            {"client": name, "code": code, "service_line": service}
-            for name, code, service in rows
+            {"client": choice["client_name"], "code": choice["code"], "service_line": choice["service_line"]}
+            for choice in choices
         ]
-        pair_join = and_(
-            Engagement.client_id == Document.client_id,
-            Engagement.service_line == Document.service_line,
-        )
-        visible_documents = select(Document).join(Engagement, pair_join).where(
-            Engagement.user_id == user.id, Engagement.status == "active"
-        )
-        documents = [] if user.role == "it_admin" else session.scalars(
-            visible_documents.order_by(Document.created_at.desc()).limit(10)
-        ).all()
-        document_count = 0 if user.role == "it_admin" else session.scalar(
-            select(func.count(Document.id)).join(Engagement, pair_join).where(
-                Engagement.user_id == user.id, Engagement.status == "active"
-            )
-        ) or 0
-        pending_drafts = 0 if user.role == "it_admin" else session.scalar(
-            select(func.count(Draft.id)).join(
-                Engagement,
-                and_(Engagement.client_id == Draft.client_id, Engagement.service_line == Draft.service_line),
-            ).where(
-                Engagement.user_id == user.id,
-                Engagement.status == "active",
-                Draft.status.in_(("draft", "reviewed")),
-            )
-        ) or 0
-        blocked_uploads = session.scalar(
-            select(func.count(AuditLog.id)).where(
-                AuditLog.actor_user_id == user.id,
-                AuditLog.event_type.in_(("ingestion_blocked", "upload_denied")),
-            )
-        ) or 0
         recent_activity = session.scalars(
             select(AuditLog).where(AuditLog.actor_user_id == user.id)
-            .order_by(AuditLog.created_at.desc()).limit(5)
+            .order_by(AuditLog.created_at.desc(), AuditLog.id.desc()).limit(5)
         ).all()
-        stats = {
-            "clients": len({(item["client"], item["code"]) for item in assignments}),
-            "documents": document_count,
-            "pending_drafts": pending_drafts,
-            "blocked_uploads": blocked_uploads,
-        }
-        return templates.TemplateResponse(
-            request, "dashboard.html", {
-                "user": user,
-                "assignments": assignments,
-                "documents": documents,
-                "stats": stats,
-                "recent_activity": recent_activity,
-            }
-        )
+
+        def report_count(query):
+            return session.scalar(select(func.count()).select_from(query.subquery())) or 0
+
+        assigned = {"label": "Assigned clients", "value": len({choice["client_id"] for choice in choices})}
+        documents = []
+        if user.role == "partner":
+            assigned["url"] = "/admin/engagements"
+            stats = [
+                assigned,
+                {"label": "Awaiting review", "value": report_count(review_queue(session, user)
+                  .where(Draft.status == "submitted")), "url": "/approvals"},
+                {"label": "Under review", "value": report_count(review_queue(session, user)
+                  .where(Draft.status == "under_review")), "url": "/approvals"},
+                {"label": "Approved reports", "value": report_count(visible_drafts(session, user)
+                  .where(Draft.status == "approved")), "url": "/drafts"},
+            ]
+        else:
+            documents = scoped_document_list(session, user, choices)
+            stats = [
+                assigned,
+                {"label": MODULES[STAFF_SERVICE[user.role]]["documents"], "value": len(documents), "url": "#documents"},
+                {"label": "My open drafts", "value": report_count(visible_drafts(session, user)
+                    .where(Draft.prepared_by == user.id, Draft.status != "approved")), "url": "/drafts"},
+            ]
+        return templates.TemplateResponse(request, "dashboard.html", {
+            "user": user, "assignments": assignments, "documents": documents, "stats": stats,
+            "recent_activity": recent_activity,
+        }, headers={"Cache-Control": "no-store"})
+
+    def cosec_documents(session, user, choices):
+        return session.execute(
+            select(Document, CorporateDocumentProfile.kind)
+            .outerjoin(CorporateDocumentProfile, CorporateDocumentProfile.document_id == Document.id)
+            .where(
+                Document.client_id.in_([choice["client_id"] for choice in choices]),
+                Document.service_line == "cosec", Document.ingestion_status.in_(("accepted", "redacted")),
+            ).order_by(Document.created_at.desc(), Document.id.desc())
+        ).all()
+
+    def cosec_document(session, user, client_id, document_id):
+        try:
+            found = retrieval_service.document_by_id(session, user.id, client_id, "cosec", document_id)
+        except AccessDenied:
+            raise HTTPException(403, "CoSec engagement access denied.") from None
+        if not found or found[0].ingestion_status not in {"accepted", "redacted"}:
+            audit_event(session, user.id, "access_denied", {"action": "cosec_document", "document_id": document_id})
+            raise HTTPException(404, "Corporate document unavailable in this engagement.")
+        return found
+
+    def require_cosec_client(session, user, client_id):
+        client = assigned_client(session, user, client_id, "cosec")
+        if client is None:
+            audit_event(session, user.id, "access_denied", {"action": "cosec_engagement", "client_id": client_id})
+            raise HTTPException(403, "CoSec engagement access denied.")
+        return client
+
+    def cosec_task_rows(session, choices):
+        return session.execute(
+            select(ComplianceTask, Client.name, User.username, Engagement.user_id, Client.id)
+            .join(Engagement, Engagement.id == ComplianceTask.engagement_id)
+            .join(Client, Client.id == Engagement.client_id).join(User, User.id == Engagement.user_id)
+            .where(Engagement.service_line == "cosec",
+                   Engagement.client_id.in_([choice["client_id"] for choice in choices]),
+                   client_available())
+            .order_by(ComplianceTask.due_date, ComplianceTask.id)
+        ).all()
+
+    def cosec_page(request, session, user, page, *, status_code=200, **context):
+        choices = user_engagement_choices(session, user)
+        return templates.TemplateResponse(request, "cosec.html", {
+            "user": user, "page": page, "choices": choices,
+            "documents": cosec_documents(session, user, choices) if page in {"documents", "ai", "calendar"} else [],
+            **context,
+        }, status_code=status_code, headers={"Cache-Control": "no-store"})
+
+    def cosec_dashboard(request, session, user, choices):
+        report_scope = visible_drafts(session, user).where(Draft.draft_type != "local_search_answer")
+        records = session.execute(report_scope.with_only_columns(
+            Draft.status, Draft.prepared_by, Draft.content.contains("## Potential compliance risks"),
+        )).all()
+        own = [record for record in records if record.prepared_by == user.id]
+        today = business_today()
+        statuses = [task_status(task.due_date, task.completed_date, today)
+                    for task, *_ in cosec_task_rows(session, choices)]
+        recent = session.scalars(select(AuditLog).where(
+            AuditLog.actor_user_id == user.id,
+            AuditLog.event_type.in_(("ingestion_accepted", "ingestion_redacted", "draft_created", "draft_submitted",
+                                     "draft_revised", "draft_exported", "compliance_task_created", "compliance_task_completed")),
+        ).order_by(AuditLog.id.desc()).limit(8)).all()
+        stats = [
+            ("Assigned CoSec engagements", len(choices), "/cosec/engagements"),
+            ("Corporate documents", len(cosec_documents(session, user, choices)), "/cosec/documents"),
+            ("Generated CoSec reports", len(own), "/drafts"),
+            ("Reports with potential exceptions", sum(record[2] for record in own), "/drafts"),
+            ("Upcoming tasks", statuses.count("Upcoming"), "/cosec/calendar"),
+            ("Due today", statuses.count("Due Today"), "/cosec/calendar"),
+            ("Overdue tasks", statuses.count("Overdue"), "/cosec/calendar"),
+            ("Pending approvals", sum(record.status in REVIEWABLE for record in own), "/cosec/approval-status"),
+            ("Approved reports", sum(record.status == "approved" for record in records), "/cosec/approved-reports"),
+            ("Rejected reports", sum(record.status == "rejected" for record in own), "/cosec/approval-status"),
+        ]
+        return cosec_page(request, session, user, "dashboard",
+                          stats=[{"label": label, "value": count, "url": url} for label, count, url in stats],
+                          recent=recent)
+
+    @application.get("/cosec/engagements")
+    def cosec_engagements(request: Request, session: Session = Depends(db_session), user: User = Depends(require_cosec)):
+        return cosec_page(request, session, user, "engagements")
+
+    @application.get("/cosec/documents")
+    def cosec_corporate_documents(request: Request, session: Session = Depends(db_session), user: User = Depends(require_cosec)):
+        return cosec_page(request, session, user, "documents")
+
+    @application.get("/cosec/ai")
+    def cosec_ai_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_cosec)):
+        return cosec_page(request, session, user, "ai")
+
+    @application.post("/cosec/ai")
+    def create_cosec_report(
+        request: Request, client_id: int = Form(...), document_ids: list[int] = Form(...),
+        verified_document_id: int | None = Form(None), verified_excerpt: str = Form("", max_length=400),
+        expected_evidence: str = Form("", max_length=100), verified: bool = Form(False),
+        session: Session = Depends(db_session), user: User = Depends(require_cosec),
+    ):
+        require_cosec_client(session, user, client_id)
+        if not 1 <= len(document_ids) <= 4 or len(set(document_ids)) != len(document_ids):
+            raise HTTPException(422, "Select one to four distinct corporate documents.")
+        verified_excerpt = verified_excerpt.strip()
+        expected_evidence = scan_text(expected_evidence).redacted_text.strip()
+        if (verified_document_id or verified_excerpt or expected_evidence or verified) and (
+            not verified or verified_document_id not in document_ids or not verified_excerpt or not expected_evidence
+        ):
+            raise HTTPException(422, "Select the verified source, enter its exact excerpt and evidence to look for, and confirm applicability.")
+        selected = [cosec_document(session, user, client_id, doc_id) for doc_id in document_ids]
+        try:
+            result = cosec_report(local_ollama, selected,
+                                  (verified_document_id, verified_excerpt, expected_evidence) if verified else None)
+            session.refresh(user)
+            if user.role != "cosec_staff" or not user.is_active:
+                audit_event(session, user.id, "access_denied", {"action": "save_cosec_report", "reason": "account_changed"})
+                raise AccessDenied
+            draft = save_ai_draft(session, user, client_id, "cosec", COSEC_REPORT, result)
+        except ValidationError:
+            audit_event(session, user.id, "local_generation_failed", {"service_line": "cosec", "reason": "schema"})
+            return cosec_page(request, session, user, "ai", status_code=502, error="The model returned an invalid report. No draft was saved.")
+        except ValueError as exc:
+            return cosec_page(request, session, user, "ai", status_code=422, error=str(exc))
+        except AccessDenied:
+            raise HTTPException(403, "CoSec engagement access denied.") from None
+        except Exception as exc:
+            audit_event(session, user.id, "local_generation_failed",
+                        {"service_line": "cosec", "error_type": type(exc).__name__})
+            return cosec_page(request, session, user, "ai", status_code=503, error="Local Ollama analysis failed. No draft was saved.")
+        return RedirectResponse(f"/drafts#draft-{draft.id}", status_code=303)
+
+    @application.get("/cosec/calendar")
+    def cosec_calendar(
+        request: Request, client_id: int | None = None, document_id: int | None = None,
+        session: Session = Depends(db_session), user: User = Depends(require_cosec),
+    ):
+        extracted = []
+        if client_id is not None:
+            require_cosec_client(session, user, client_id)
+        if document_id is not None:
+            if client_id is None:
+                raise HTTPException(422, "Select the document's client.")
+            _, text = cosec_document(session, user, client_id, document_id)
+            extracted = corporate_dates(text)
+        today = business_today()
+        choices = user_engagement_choices(session, user)
+        rows = cosec_task_rows(session, choices)
+        assignees = session.execute(select(Engagement.client_id, User.id, User.username)
+            .join(User, User.id == Engagement.user_id).where(
+                Engagement.client_id.in_([choice["client_id"] for choice in choices]),
+                Engagement.service_line == "cosec", Engagement.status == "active",
+                User.role == "cosec_staff", User.is_active.is_(True),
+            ).order_by(Engagement.client_id, User.username)).all()
+        tasks = [(task, client, assignee, owner, scope, task_status(task.due_date, task.completed_date, today))
+                 for task, client, assignee, owner, scope in rows]
+        return cosec_page(request, session, user, "calendar", tasks=tasks, extracted=extracted,
+                          date_sources=DEADLINE_SOURCES, selected_client=client_id, selected_document=document_id,
+                          today=today, assignees=assignees)
+
+    @application.post("/cosec/calendar/tasks")
+    def create_compliance_task(
+        client_id: int = Form(...), title: str = Form(..., max_length=160),
+        description: str = Form(..., max_length=1200), due_date: date = Form(...),
+        source_kind: str = Form(...), source_reference: str = Form("", max_length=500),
+        document_id: int | None = Form(None), verified: bool = Form(False),
+        assignee_id: int | None = Form(None), session: Session = Depends(db_session),
+        user: User = Depends(require_cosec),
+    ):
+        require_cosec_client(session, user, client_id)
+        title = scan_text(title).redacted_text.strip()
+        description = scan_text(description).redacted_text.strip()
+        source_reference = scan_text(source_reference).redacted_text.strip()
+        if not title or not description or source_kind not in DEADLINE_SOURCES:
+            raise HTTPException(422, "Provide a title, description and valid deadline source.")
+        if source_kind == "statutory" and (not verified or not source_reference):
+            raise HTTPException(422, "Provide the official source and confirm professional verification of the deadline.")
+        if source_kind == "documented" and document_id is None:
+            raise HTTPException(422, "A documented date requires a supporting document.")
+        if document_id is not None:
+            _, text = cosec_document(session, user, client_id, document_id)
+            if source_kind == "documented":
+                source_reference = dict(corporate_dates(text)).get(due_date)
+                if not source_reference:
+                    raise HTTPException(422, "The selected date was not found in this redacted document.")
+        begin_write(session)
+        require_cosec_client(session, user, client_id)
+        engagement_id = session.scalar(select(Engagement.id).join(User, User.id == Engagement.user_id).where(
+            Engagement.client_id == client_id, Engagement.user_id == (assignee_id or user.id),
+            Engagement.service_line == "cosec", Engagement.status == "active",
+            User.role == "cosec_staff", User.is_active.is_(True),
+        ))
+        if engagement_id is None:
+            audit_event(session, user.id, "access_denied", {"action": "assign_compliance_task", "client_id": client_id})
+            raise HTTPException(403, "Assign the task to active CoSec staff in this engagement.")
+        if document_id is not None and session.get(Document, document_id) is None:
+            raise HTTPException(409, "The supporting document is no longer available.")
+        task = ComplianceTask(engagement_id=engagement_id, created_by=user.id, title=title, description=description,
+                              due_date=due_date, source_kind=source_kind, source_reference=source_reference,
+                              source_document_id=document_id)
+        session.add(task)
+        session.flush()
+        audit_event(session, user.id, "compliance_task_created",
+                    {"task_id": task.id, "engagement_id": engagement_id, "source_kind": source_kind})
+        return RedirectResponse("/cosec/calendar", status_code=303)
+
+    @application.post("/cosec/calendar/tasks/{task_id}/complete")
+    def complete_compliance_task(
+        task_id: int, completed_date: date = Form(...), evidence: str = Form(..., max_length=1200),
+        evidence_document_id: int | None = Form(None),
+        session: Session = Depends(db_session), user: User = Depends(require_cosec),
+    ):
+        scope = session.execute(select(Engagement.client_id, Engagement.user_id)
+            .join(ComplianceTask, ComplianceTask.engagement_id == Engagement.id).where(
+                ComplianceTask.id == task_id, Engagement.service_line == "cosec", Engagement.status == "active",
+            )).first()
+        if not scope or scope.user_id != user.id:
+            audit_event(session, user.id, "access_denied", {"action": "complete_compliance_task", "task_id": task_id})
+            raise HTTPException(403, "Only the assigned CoSec staff member can complete this task.")
+        require_cosec_client(session, user, scope.client_id)
+        evidence = scan_text(evidence).redacted_text.strip()
+        if not evidence or completed_date > business_today():
+            raise HTTPException(422, "Provide completion evidence and a completion date no later than today.")
+        if evidence_document_id is not None:
+            cosec_document(session, user, scope.client_id, evidence_document_id)
+        begin_write(session)
+        require_cosec_client(session, user, scope.client_id)
+        task = session.get(ComplianceTask, task_id)
+        if task is None or task.completed_date:
+            raise HTTPException(409, "This task is unavailable or already completed.")
+        if evidence_document_id is not None and session.get(Document, evidence_document_id) is None:
+            raise HTTPException(409, "The evidence document is no longer available.")
+        task.completed_date, task.completed_by = completed_date, user.id
+        task.evidence, task.evidence_document_id = evidence, evidence_document_id
+        audit_event(session, user.id, "compliance_task_completed", {"task_id": task_id})
+        return RedirectResponse("/cosec/calendar", status_code=303)
+
 
     @application.get("/documents/upload", response_class=HTMLResponse)
-    def upload_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        choices = user_engagement_choices(session, user.id)
+    def upload_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_staff)):
+        choices = user_engagement_choices(session, user)
         return templates.TemplateResponse(
             request, "upload.html", {"user": user, "choices": choices, "result": None, "error": None}
         )
@@ -318,12 +606,9 @@ def create_app(
     async def upload_document(
         request: Request,
         client_service: str = Form(..., max_length=64),
-        file: UploadFile = File(...),
-        session: Session = Depends(db_session),
+        file: UploadFile | None = File(None),
+        session: Session = Depends(db_session), user: User = Depends(require_staff),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
 
         try:
             client_text, service_line = client_service.split(":", maxsplit=1)
@@ -332,19 +617,13 @@ def create_app(
             client_id, service_line = 0, ""
 
         # Authorize the requested pair before reading the uploaded bytes.
-        allowed = user.role != "it_admin" and service_line in SERVICE_LINES and session.scalar(
-            select(Engagement.id).where(
-                Engagement.user_id == user.id,
-                Engagement.client_id == client_id,
-                Engagement.service_line == service_line,
-                Engagement.status == "active",
-            )
-        ) is not None
-        if not allowed:
+        if assigned_client(session, user, client_id, service_line) is None:
             session.add(AuditLog(
                 actor_user_id=user.id,
                 event_type="upload_denied",
-                metadata_json=json.dumps({"client_id": client_id, "service_line": service_line}),
+                metadata_json=json.dumps({
+                    "client_id": client_id, "service_line": service_line if service_line in SERVICE_LINES else None,
+                }),
             ))
             session.commit()
             return templates.TemplateResponse(
@@ -365,39 +644,48 @@ def create_app(
             ))
             session.commit()
 
-        suffix = Path(file.filename or "").suffix.lower()
-        if suffix not in {".txt", ".csv", ".md"}:
+        choices = user_engagement_choices(session, user)
+        if file is None or not file.filename:
+            return templates.TemplateResponse(
+                request, "upload.html", {"user": user, "choices": choices, "result": None,
+                                          "error": "Choose a document to upload."}, status_code=422,
+            )
+        suffix = Path(file.filename).suffix.lower()
+        if suffix not in SUPPORTED_SUFFIXES:
             log_rejection("unsupported_file_type")
             return templates.TemplateResponse(
-                request, "upload.html", {"user": user, "choices": [], "result": None,
-                                          "error": "Upload only a synthetic .txt, .csv, or .md file."},
+                request, "upload.html", {"user": user, "choices": choices, "result": None,
+                                          "error": "Upload a synthetic PDF, DOCX, XLSX, CSV, TXT or Markdown file."},
                 status_code=415,
             )
         raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
         if len(raw_bytes) > MAX_UPLOAD_BYTES:
             log_rejection("file_too_large")
             return templates.TemplateResponse(
-                request, "upload.html", {"user": user, "choices": [], "result": None,
+                request, "upload.html", {"user": user, "choices": choices, "result": None,
                                           "error": "File exceeds the 1 MiB upload limit."},
                 status_code=413,
             )
         try:
-            raw_text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            log_rejection("invalid_text_encoding")
+            raw_text = await run_in_threadpool(extract_text, raw_bytes, suffix)
+        except ExtractionError as exc:
+            log_rejection("document_extraction_failed")
             return templates.TemplateResponse(
-                request, "upload.html", {"user": user, "choices": [], "result": None,
-                                          "error": "Upload must be UTF-8 text."},
-                status_code=415,
+                request, "upload.html", {"user": user, "choices": choices, "result": None,
+                                          "error": str(exc)},
+                status_code=422,
             )
 
+        begin_write(session)
+        if assigned_client(session, user, client_id, service_line) is None:
+            audit_event(session, user.id, "upload_denied", {"client_id": client_id, "reason": "assignment"})
+            raise HTTPException(status_code=403, detail="The workspace is no longer available.")
         scan = scan_text(raw_text)
         document_id = uuid4().hex
-        stored_name = f"document_{document_id}{suffix}"
+        stored_suffix = suffix if suffix in {".txt", ".csv", ".md"} else ".txt"
+        stored_name = f"document_{document_id}{stored_suffix}"
         relative_path = Path("documents") / str(client_id) / service_line / stored_name
         absolute_path = storage_root / relative_path
-        absolute_path.parent.mkdir(parents=True, exist_ok=True)
-        absolute_path.write_text(scan.redacted_text, encoding="utf-8")
         digest = hashlib.sha256(scan.redacted_text.encode("utf-8")).hexdigest()
         status = "redacted" if scan.findings else "accepted"
         document = Document(
@@ -410,206 +698,350 @@ def create_app(
             ingestion_status=status,
             created_by=user.id,
         )
-        session.add(document)
-        session.flush()
-        session.add(AuditLog(
-            actor_user_id=user.id,
-            event_type="ingestion_redacted" if scan.findings else "ingestion_accepted",
-            metadata_json=json.dumps({
-                "document_id": document.id,
-                "client_id": client_id,
-                "service_line": service_line,
-                "classification": scan.classification,
-                "finding_count": scan.finding_count,
-                "categories": scan.categories,
-            }, sort_keys=True),
-        ))
+        corporate_kind = document_kind(scan.redacted_text) if service_line == "cosec" else None
         try:
+            absolute_path.parent.mkdir(parents=True, exist_ok=True)
+            absolute_path.write_text(scan.redacted_text, encoding="utf-8")
+            session.add(document)
+            session.flush()
+            if corporate_kind:
+                session.add(CorporateDocumentProfile(document_id=document.id, kind=corporate_kind))
+            session.add(AuditLog(
+                actor_user_id=user.id,
+                event_type="ingestion_redacted" if scan.findings else "ingestion_accepted",
+                metadata_json=json.dumps({
+                    "document_id": document.id,
+                    "client_id": client_id,
+                    "service_line": service_line,
+                    "classification": scan.classification,
+                    "finding_count": scan.finding_count,
+                    "categories": scan.categories,
+                }, sort_keys=True),
+            ))
             session.commit()
         except Exception:
-            absolute_path.unlink(missing_ok=True)
             session.rollback()
-            raise
+            try:
+                absolute_path.unlink(missing_ok=True)
+            except OSError:
+                pass
+            return templates.TemplateResponse(
+                request, "upload.html", {"user": user, "choices": choices, "result": None,
+                                          "error": "The extracted document could not be saved. Try uploading it again."},
+                status_code=500,
+            )
 
         result = {
+            "corporate_kind": corporate_kind,
             "status": status,
             "classification": scan.classification,
             "categories": scan.categories,
             "finding_count": scan.finding_count,
             "document_id": document.id,
+            "client_id": client_id,
+            "service_line": service_line,
         }
-        choices = user_engagement_choices(session, user.id)
+        choices = user_engagement_choices(session, user)
         return templates.TemplateResponse(
             request, "upload.html", {"user": user, "choices": choices, "result": result, "error": None}
         )
 
-    @application.get("/workflows", response_class=HTMLResponse)
-    def workflows_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
+    def check_module(session: Session, user: User, module: str | None) -> str:
+        service = STAFF_SERVICE[user.role]
+        if module is not None and MODULE_SERVICES.get(module) != service:
+            audit_event(session, user.id, "access_denied", {"action": "department_ai", "reason": "module_scope"})
+            raise HTTPException(status_code=403, detail="Access denied")
+        return service
+
+    def workflow_response(request: Request, session: Session, user: User, *, client_service=None,
+                          saved_draft=None, error=None, status_code=200):
+        service = STAFF_SERVICE[user.role]
+        choices = user_engagement_choices(session, user)
         return templates.TemplateResponse(request, "workflows.html", {
-            "user": user, "choices": user_engagement_choices(session, user.id),
-            "workflows": WORKFLOWS, "error": None, "saved_draft": None,
-        })
+            "user": user, "choices": choices, "module": MODULES[service], "service": service,
+            "workflow": WORKFLOWS[service], "error": error, "saved_draft": saved_draft,
+            "selected_client_service": client_service,
+            "audit_documents": scoped_document_list(session, user, choices) if service == "audit" else [],
+        }, status_code=status_code, headers={"Cache-Control": "no-store"})
+
+    @application.get("/workflows", response_class=HTMLResponse)
+    @application.get("/ai/{module}", response_class=HTMLResponse)
+    def workflows_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_staff),
+                       module: str | None = None):
+        service = check_module(session, user, module)
+        if service == "cosec":
+            return RedirectResponse("/cosec/ai", status_code=303)
+        if module is None:
+            return RedirectResponse(f"/ai/{MODULES[service]['slug']}", status_code=303)
+        return workflow_response(request, session, user)
 
     @application.post("/workflows/generate", response_class=HTMLResponse)
+    @application.post("/ai/{module}/generate", response_class=HTMLResponse)
     def generate_workflow(
-        request: Request,
-        client_service: str = Form(..., max_length=64),
-        session: Session = Depends(db_session),
+        request: Request, client_service: str = Form(..., max_length=64),
+        task: str = Form("analysis", max_length=32), session: Session = Depends(db_session),
+        user: User = Depends(require_staff), module: str | None = None,
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
+        service = check_module(session, user, module)
         try:
             client_text, service_line = client_service.split(":", maxsplit=1)
             client_id = int(client_text)
         except (ValueError, TypeError):
             client_id, service_line = 0, ""
-        workflow = WORKFLOWS.get(service_line)
-        saved_draft = None
-        error = None
+        if service_line != service or (task != "analysis" and (service, task) != ("accounting", "reconcile")):
+            audit_event(session, user.id, "access_denied", {"action": "generate_workflow", "reason": "module_scope"})
+            return workflow_response(request, session, user, error="Access denied for this service or task.", status_code=403)
+
+        workflow = WORKFLOWS[service]
+        saved_draft = error = None
         status_code = 200
         try:
-            if workflow is None:
-                raise AccessDenied
-            result = retrieval_service.chat(
-                session, user.id, client_id, service_line, workflow["prompt"]
-            )
-            if service_line == "audit":
-                rule_lines, rule_sources = retrieval_service.ledger_findings(
-                    session, user.id, client_id, service_line
+            if task == "reconcile":
+                result = accounting_checks(retrieval_service.structured_csv_sources(session, user.id, client_id))
+                draft_type, title = "accounting_reconciliation", "Duplicate and reconciliation checks"
+            else:
+                generate = partial(accounting_analysis, local_ollama) if service == "accounting" else None
+                result = retrieval_service.chat(
+                    session, user.id, client_id, service, workflow["prompt"], generate=generate,
                 )
-                if rule_lines:
-                    by_reference = {item.reference: item for item in (*result.sources, *rule_sources)}
-                    result = ChatResult(
-                        "## Rule-based checks (calculated)\n" + "\n".join(rule_lines)
-                        + "\n\n## Model notes (verify against source)\n" + result.answer,
-                        tuple(by_reference.values()),
-                    )
-            draft = save_ai_draft(
-                session, user, client_id, service_line, workflow["type"], result
-            )
-            saved_draft = {"id": draft.id, "title": workflow["title"], "content": draft.content}
+                if service == "cosec":
+                    result = compliance_report(result)
+                draft_type, title = workflow["type"], workflow["title"]
+            draft = save_ai_draft(session, user, client_id, service, draft_type, result)
+            saved_draft = {"id": draft.id, "title": title, "content": draft.content, "type": draft_type}
         except AccessDenied:
-            error, status_code = "Access denied: you are not assigned to that client and service line.", 403
+            error, status_code = "Access denied: you are not assigned to this client and service line.", 403
         except CrossScopeCanary:
             error, status_code = "Access denied: a cross-client canary request was blocked.", 403
         except PromptBlocked as blocked:
             error, status_code = "Workflow prompt blocked by privacy scanner: " + ", ".join(blocked.categories), 400
+        except csv.Error:
+            error, status_code = "An authorized accounting CSV is malformed. Check the records and try again.", 422
         except ValueError as exc:
             error, status_code = str(exc), 422
         except Exception as exc:
             audit_event(session, user.id, "local_generation_failed", {
-                "client_id": client_id, "service_line": service_line,
-                "error_type": type(exc).__name__,
+                "client_id": client_id, "service_line": service, "error_type": type(exc).__name__,
             })
-            error, status_code = "Local retrieval or generation is unavailable. Check Ollama and configured models.", 503
-        return templates.TemplateResponse(request, "workflows.html", {
-            "user": user, "choices": user_engagement_choices(session, user.id),
-            "workflows": WORKFLOWS, "error": error, "saved_draft": saved_draft,
-            "selected_client_service": client_service,
-        }, status_code=status_code)
+            error, status_code = "Local retrieval or generation is unavailable. Check Ollama and the configured models.", 503
+        return workflow_response(request, session, user, client_service=client_service,
+                                 saved_draft=saved_draft, error=error, status_code=status_code)
+
+    def visible_drafts(session: Session, user: User):
+        query = (
+            select(Draft)
+            .join(Engagement, and_(Engagement.client_id == Draft.client_id,
+                                  Engagement.service_line == Draft.service_line))
+            .join(Client, Client.id == Draft.client_id)
+            .where(Engagement.user_id == user.id, Engagement.status == "active", client_available())
+        )
+        if user.role in STAFF_ROLES:
+            return query.where(
+                Draft.service_line == STAFF_SERVICE[user.role],
+                (Draft.prepared_by == user.id) | (Draft.status == "approved"),
+            )
+        return query
+
+    @application.get("/cosec/approved-reports")
+    def cosec_approved_reports(request: Request, session: Session = Depends(db_session),
+                               user: User = Depends(require_cosec)):
+        return render_drafts(request, session, user, approved_only=True)
+
+    @application.get("/cosec/approval-status")
+    def cosec_approval_status(request: Request, session: Session = Depends(db_session),
+                              user: User = Depends(require_cosec)):
+        return render_drafts(request, session, user, approval_status=True)
 
     @application.get("/drafts", response_class=HTMLResponse)
-    def drafts_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        drafts = [] if user.role == "it_admin" else session.scalars(
-            select(Draft).join(Engagement, and_(
-                Engagement.client_id == Draft.client_id,
-                Engagement.service_line == Draft.service_line,
-            )).where(Engagement.user_id == user.id, Engagement.status == "active")
-            .order_by(Draft.created_at.desc())
-        ).unique().all()
-        citation_map = {}
-        for draft in drafts:
-            citation_map[draft.id] = session.scalars(
-                select(DraftCitation).where(DraftCitation.draft_id == draft.id)
-            ).all()
+    def drafts_page(request: Request, session: Session = Depends(db_session),
+                    user: User = Depends(require_business)):
+        return render_drafts(request, session, user, approved_only=user.role == "partner")
+
+    def render_drafts(request, session, user, *, approved_only=False, approval_status=False):
+        query = visible_drafts(session, user)
+        if approved_only:
+            query = query.where(Draft.status == "approved")
+        if user.role == "cosec_staff":
+            query = query.where(Draft.draft_type != "local_search_answer")
+            if approval_status:
+                query = query.where(Draft.prepared_by == user.id,
+                                    Draft.status.in_((*REVIEWABLE, "rejected", "approved")))
+            elif not approved_only:
+                query = query.where(Draft.prepared_by == user.id, Draft.status != "approved")
+        drafts = session.scalars(query.order_by(Draft.created_at.desc())).all()
+        citation_map = {draft.id: scoped_citations(session, draft) for draft in drafts}
+        history_drafts = [draft for draft in drafts if user.role == "partner" or draft.prepared_by == user.id]
+        versions, reviews = report_history(session, history_drafts)
+        cosec_approved_ids = [draft.id for draft in drafts if draft.service_line == "cosec" and draft.status == "approved"]
+        approval_details = {}
+        if cosec_approved_ids:
+            preparer = aliased(User)
+            for approval, reviewer_name, preparer_name in session.execute(
+                select(Approval, User.username, preparer.username).join(User, User.id == Approval.reviewer_id)
+                .join(Draft, Draft.id == Approval.draft_id).join(preparer, preparer.id == Draft.prepared_by)
+                .where(Approval.draft_id.in_(cosec_approved_ids), Approval.decision == "approved")
+                .order_by(Approval.id.desc())
+            ):
+                approval_details.setdefault(approval.draft_id, (approval, reviewer_name, preparer_name))
         return templates.TemplateResponse(request, "drafts.html", {
             "user": user, "drafts": drafts, "citation_map": citation_map,
+            "versions": versions, "reviews": reviews, "status_labels": STATUS_LABELS,
+            "submittable": SUBMITTABLE, "cosec_report_type": COSEC_REPORT,
+            "approved_only": approved_only, "approval_status": approval_status, "approval_details": approval_details,
+            "audit_reports": {draft.id: AuditReport.model_validate_json(draft.content)
+                              for draft in drafts if draft.draft_type == SYSTEM_AUDIT_DRAFT},
             "error": None, "notice": request.query_params.get("notice"),
-        })
+        }, headers={"Cache-Control": "no-store"})
+
+    def review_queue(session: Session, user: User):
+        return visible_drafts(session, user).join(User, User.id == Draft.prepared_by).where(
+            staff_report(), Draft.prepared_by != user.id, Draft.status.in_(REVIEWABLE),
+        )
+
+    def report_history(session: Session, drafts: list[Draft]):
+        versions = {draft.id: [] for draft in drafts}
+        reviews = {draft.id: [] for draft in drafts}
+        draft_ids = list(versions)
+        for version in session.scalars(
+            select(ReportVersion).where(ReportVersion.draft_id.in_(draft_ids))
+            .order_by(ReportVersion.number.desc())
+        ):
+            versions[version.draft_id].append(version)
+        for approval, version_number in session.execute(
+            select(Approval, ReportVersion.number)
+            .outerjoin(ReportReviewVersion, ReportReviewVersion.approval_id == Approval.id)
+            .outerjoin(ReportVersion, ReportVersion.id == ReportReviewVersion.version_id)
+            .where(Approval.draft_id.in_(draft_ids)).order_by(Approval.id.desc())
+        ):
+            reviews[approval.draft_id].append((approval, version_number))
+        return versions, reviews
 
     @application.get("/approvals", response_class=HTMLResponse)
-    def approvals_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        drafts = [] if user.role == "it_admin" else session.scalars(
-            select(Draft).join(Engagement, and_(
-                Engagement.client_id == Draft.client_id,
-                Engagement.service_line == Draft.service_line,
-            )).where(
-                Engagement.user_id == user.id, Engagement.status == "active",
-                Draft.prepared_by != user.id, Draft.status.in_(("draft", "reviewed")),
-            ).order_by(Draft.created_at)
-        ).unique().all()
+    def approvals_page(request: Request, department: str | None = None,
+                       session: Session = Depends(db_session), user: User = Depends(require_partner)):
+        departments = {"audit": "Audit Reports", "accounting": "Accounting Reports", "cosec": "Company Secretarial Reports"}
+        if department is not None and department not in departments:
+            raise HTTPException(422, "Unknown report department.")
+        query = review_queue(session, user)
+        if department:
+            query = query.where(Draft.service_line == department)
+        drafts = session.scalars(query.order_by(Draft.created_at)).all()
+        versions, reviews = report_history(session, drafts)
+        drafts = [draft for draft in drafts if versions[draft.id]]
         return templates.TemplateResponse(request, "approvals.html", {
-            "user": user, "drafts": drafts, "error": None,
+            "user": user, "drafts": drafts, "versions": versions, "reviews": reviews,
+            "status_labels": STATUS_LABELS, "departments": departments, "department": department,
+            "cosec_report_type": COSEC_REPORT,
+            "audit_reports": {draft.id: AuditReport.model_validate_json(versions[draft.id][0].content)
+                              for draft in drafts if draft.draft_type == SYSTEM_AUDIT_DRAFT},
+        }, headers={"Cache-Control": "no-store"})
+
+    def reject_transition(session: Session, user: User, draft_id: int, action: str,
+                          status_code: int, message: str):
+        audit_event(session, user.id, "draft_access_denied", {
+            "draft_id": draft_id, "action": action, "status_code": status_code,
         })
+        raise HTTPException(status_code=status_code, detail=message)
+
+    def load_report(session: Session, user: User, draft_id: int) -> Draft:
+        begin_write(session)
+        try:
+            draft = authorized_draft(session, user, draft_id)
+        except AccessDenied:
+            raise HTTPException(status_code=403, detail="Access denied") from None
+        if draft is None:
+            raise HTTPException(status_code=404, detail="Report not found")
+        return draft
+
+    @application.post("/drafts/{draft_id}/submit")
+    def submit_report(draft_id: int, session: Session = Depends(db_session), user: User = Depends(require_staff)):
+        draft = load_report(session, user, draft_id)
+        if draft.prepared_by != user.id:
+            reject_transition(session, user, draft_id, "submit", 403, "Only the preparer can submit this report.")
+        if draft.service_line == "cosec":
+            if draft.draft_type == "local_search_answer":
+                reject_transition(session, user, draft_id, "submit", 409, "Create a CoSec report before requesting approval.")
+            partner_id = session.scalar(select(User.id).join(Engagement, Engagement.user_id == User.id).where(
+                User.role == "partner", User.is_active.is_(True), User.id != user.id,
+                Engagement.client_id == draft.client_id, Engagement.service_line == "cosec",
+                Engagement.status == "active",
+            ).limit(1))
+            if partner_id is None:
+                reject_transition(session, user, draft_id, "submit", 409,
+                                  "An active partner must be assigned to this CoSec engagement before submission.")
+        if draft.status not in SUBMITTABLE:
+            reject_transition(session, user, draft_id, "submit", 409, "Only a draft ready for review can be submitted.")
+        citations = scoped_citations(session, draft)
+        structured = draft.draft_type == SYSTEM_AUDIT_DRAFT
+        try:
+            content = validate_report(draft.content, structured, citations)
+        except ValueError:
+            reject_transition(session, user, draft_id, "submit", 422, "Report content or source references failed validation.")
+        previous = current_version(session, draft_id)
+        version = snapshot(draft_id, previous.number + 1 if previous else 1, content, citations, structured)
+        if not transition(session, draft, "submitted", content=content):
+            reject_transition(session, user, draft_id, "submit", 409, "The report changed. Reload and try again.")
+        session.add(version)
+        audit_event(session, user.id, "draft_submitted", {"draft_id": draft_id, "version": version.number})
+        return RedirectResponse(f"/drafts#draft-{draft_id}", status_code=303)
+
+    @application.post("/drafts/{draft_id}/revise")
+    def revise_report(
+        draft_id: int, content: str = Form(..., min_length=1, max_length=200000),
+        session: Session = Depends(db_session), user: User = Depends(require_staff),
+    ):
+        draft = load_report(session, user, draft_id)
+        if draft.prepared_by != user.id:
+            reject_transition(session, user, draft_id, "revise", 403, "Only the original preparer can revise this report.")
+        previous = current_version(session, draft_id)
+        if draft.status != "rejected" or previous is None:
+            reject_transition(session, user, draft_id, "revise", 409, "Only a rejected report can be revised.")
+        try:
+            revised = validate_report(content, draft.draft_type == SYSTEM_AUDIT_DRAFT, scoped_citations(session, draft))
+        except ValueError:
+            reject_transition(session, user, draft_id, "revise", 422, "Keep the existing citation references and valid report format.")
+        if revised == previous.content:
+            reject_transition(session, user, draft_id, "revise", 422, "Change the report before saving a revision.")
+        if not transition(session, draft, "draft", content=revised):
+            reject_transition(session, user, draft_id, "revise", 409, "The report changed. Reload and try again.")
+        audit_event(session, user.id, "draft_revised", {"draft_id": draft_id, "previous_version": previous.number})
+        return RedirectResponse(f"/drafts#draft-{draft_id}", status_code=303)
 
     @application.post("/drafts/{draft_id}/review")
-    def review_draft(
-        draft_id: int, request: Request, comments: str = Form("", max_length=2000),
-        session: Session = Depends(db_session),
-    ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        try:
-            draft = authorized_draft(session, user, draft_id)
-        except AccessDenied:
-            return PlainTextResponse("Access denied", status_code=403)
-        if draft is None:
-            return PlainTextResponse("Draft not found", status_code=404)
-        if draft.prepared_by == user.id:
-            audit_event(session, user.id, "draft_review_denied", {"draft_id": draft.id, "reason": "self_review"})
-            return PlainTextResponse("The preparer cannot review their own draft.", status_code=403)
-        if draft.status != "draft":
-            return PlainTextResponse("Only Draft items can move to Reviewed.", status_code=409)
-        draft.status = "reviewed"
-        safe_comments = scan_text(comments).redacted_text
-        session.add(Approval(draft_id=draft.id, reviewer_id=user.id, decision="reviewed", comments=safe_comments))
-        audit_event(session, user.id, "draft_reviewed", {"draft_id": draft.id})
-        return RedirectResponse("/drafts?notice=Draft%20marked%20Reviewed", status_code=303)
-
     @application.post("/drafts/{draft_id}/approve")
-    def approve_draft(
-        draft_id: int, request: Request, comments: str = Form("", max_length=2000),
-        session: Session = Depends(db_session),
+    @application.post("/drafts/{draft_id}/reject")
+    def decide_report(
+        draft_id: int, request: Request, version: int | None = Form(None, ge=1),
+        comments: str = Form("", max_length=2000),
+        session: Session = Depends(db_session), user: User = Depends(require_partner),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        try:
-            draft = authorized_draft(session, user, draft_id)
-        except AccessDenied:
-            return PlainTextResponse("Access denied", status_code=403)
-        if draft is None:
-            return PlainTextResponse("Draft not found", status_code=404)
-        if draft.prepared_by == user.id:
-            audit_event(session, user.id, "draft_approval_denied", {"draft_id": draft.id, "reason": "self_approval"})
-            return PlainTextResponse("The preparer cannot approve their own draft.", status_code=403)
-        if draft.status != "reviewed":
-            return PlainTextResponse("Only Reviewed items can move to Approved.", status_code=409)
-        citation_count = session.scalar(select(func.count(DraftCitation.id)).where(DraftCitation.draft_id == draft.id)) or 0
-        if not citation_count:
-            return PlainTextResponse("A draft without citations cannot be approved.", status_code=409)
-        draft.status = "approved"
-        safe_comments = scan_text(comments).redacted_text
-        session.add(Approval(draft_id=draft.id, reviewer_id=user.id, decision="approved", comments=safe_comments))
-        audit_event(session, user.id, "draft_approved", {"draft_id": draft.id})
-        return RedirectResponse("/drafts?notice=Draft%20approved", status_code=303)
+        action = request.scope["route"].path.rsplit("/", 1)[1]
+        draft = load_report(session, user, draft_id)
+        preparer = session.get(User, draft.prepared_by)
+        if draft.prepared_by == user.id or not preparer or STAFF_SERVICE.get(preparer.role) != draft.service_line:
+            reject_transition(session, user, draft_id, action, 403, "An independent partner must review a departmental staff report.")
+        required, target = {
+            "review": ("submitted", "under_review"),
+            "approve": ("under_review", "approved"),
+            "reject": ("under_review", "rejected"),
+        }[action]
+        submitted = current_version(session, draft_id)
+        if draft.status != required or submitted is None or submitted.number != version:
+            reject_transition(session, user, draft_id, action, 409, "The report status or version changed. Open the review queue.")
+        safe_comments = scan_text(comments).redacted_text.strip()
+        if action == "reject" and not safe_comments:
+            reject_transition(session, user, draft_id, action, 422, "Review comments are required when rejecting a report.")
+        if not transition(session, draft, target):
+            reject_transition(session, user, draft_id, action, 409, "The report changed. Open the review queue.")
+        approval = Approval(draft_id=draft_id, reviewer_id=user.id, decision=target, comments=safe_comments)
+        session.add(approval)
+        session.flush()
+        session.add(ReportReviewVersion(approval_id=approval.id, version_id=submitted.id))
+        audit_event(session, user.id, f"draft_{target}", {"draft_id": draft_id, "version": version})
+        return RedirectResponse("/approvals", status_code=303)
 
     @application.get("/drafts/{draft_id}/export")
-    def export_draft(draft_id: int, request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
+    def export_draft(draft_id: int, request: Request, session: Session = Depends(db_session), user: User = Depends(require_business)):
         try:
             draft = authorized_draft(session, user, draft_id)
         except AccessDenied:
@@ -617,32 +1049,69 @@ def create_app(
         if draft is None:
             return PlainTextResponse("Draft not found", status_code=404)
         if draft.status != "approved":
+            audit_event(session, user.id, "draft_access_denied", {"draft_id": draft.id, "action": "export", "reason": "status"})
             return PlainTextResponse("Only Approved drafts can be exported.", status_code=409)
-        citations = session.scalars(select(DraftCitation).where(DraftCitation.draft_id == draft.id)).all()
+        version = current_version(session, draft_id)
+        if version is not None:
+            approved_version = session.scalar(
+                select(Approval).join(ReportReviewVersion, ReportReviewVersion.approval_id == Approval.id)
+                .where(Approval.draft_id == draft_id, Approval.decision == "approved",
+                       ReportReviewVersion.version_id == version.id, Approval.reviewer_id != draft.prepared_by)
+                .limit(1)
+            )
+            if approved_version is None:
+                reject_transition(session, user, draft_id, "export", 409, "This report version has no approval.")
+            content, citations = version.content, version.citations
+        else:
+            legacy_approval = session.scalar(
+                select(Approval).join(User, User.id == Approval.reviewer_id)
+                .where(Approval.draft_id == draft_id, Approval.decision == "approved",
+                       User.role == "partner", Approval.reviewer_id != draft.prepared_by).limit(1)
+            )
+            if legacy_approval is None:
+                reject_transition(session, user, draft_id, "export", 409, "This historical report has no independent partner approval.")
+            content = draft.content
+            citations = [{"chunk_id": c.chunk_id, "document_id": c.document_id, "source_excerpt": c.source_excerpt}
+                         for c in scoped_citations(session, draft)]
         if not citations:
-            return PlainTextResponse("Draft citation check failed.", status_code=409)
+            reject_transition(session, user, draft_id, "export", 409, "Report citation check failed.")
         audit_event(session, user.id, "draft_exported", {"draft_id": draft.id})
+        if draft.service_line == "cosec":
+            approval = approved_version if version is not None else legacy_approval
+            preparer = session.get(User, draft.prepared_by)
+            reviewer = session.get(User, approval.reviewer_id)
+            return templates.TemplateResponse(request, "cosec_export.html", {
+                "content": content, "citations": citations, "draft": draft,
+                "approval": approval, "preparer": preparer.username, "reviewer": reviewer.username,
+                "version_number": version.number if version else None,
+            }, headers={
+                "Content-Disposition": f'attachment; filename="cosec-report-{draft.id}.html"',
+                "Cache-Control": "no-store",
+            })
+        if draft.draft_type == SYSTEM_AUDIT_DRAFT:
+            return templates.TemplateResponse(request, "system_audit_export.html", {
+                "audit_report": AuditReport.model_validate_json(content),
+                "report_label": f"Draft {draft.id} · Document {citations[0]['document_id']}",
+            }, headers={
+                "Content-Disposition": f'attachment; filename="system-audit-{draft.id}.html"',
+                "Cache-Control": "no-store",
+            })
         return PlainTextResponse(
-            f"{draft.content}\n\nSource citations: " + ", ".join(item.chunk_id for item in citations),
-            headers={"Content-Disposition": f'attachment; filename="saps-draft-{draft.id}.txt"'},
+            f"{content}\n\nSource citations: " + ", ".join(item["chunk_id"] for item in citations),
+            headers={"Cache-Control": "no-store", "Content-Disposition": f'attachment; filename="saps-draft-{draft.id}.txt"'},
         )
 
     @application.get("/admin/engagements", response_class=HTMLResponse)
-    def independence_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role != "partner":
-            audit_event(session, user.id, "admin_access_denied", {"page": "independence_controls"})
-            return templates.TemplateResponse(request, "error.html", {
-                "code": 403, "heading": "Access denied", "message": "Partner access is required for engagement assignment and independence review.",
-            }, status_code=403)
+    @application.get("/admin/independence", response_class=HTMLResponse)
+    def independence_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_partner)):
         clients = session.scalars(select(Client).order_by(Client.name)).all()
-        users = session.scalars(select(User).where(User.is_active.is_(True)).order_by(User.username)).all()
+        users = session.scalars(select(User).where(
+            User.is_active.is_(True), User.role.in_(BUSINESS_ROLES),
+        ).order_by(User.username)).all()
         engagements = session.execute(select(
             Engagement, Client.name, User.username,
         ).join(Client, Client.id == Engagement.client_id).join(User, User.id == Engagement.user_id)
-         .where(Engagement.status == "active").order_by(Client.name, Engagement.service_line)).all()
+         .where(Engagement.status == "active", User.is_active.is_(True), client_available()).order_by(Client.name, Engagement.service_line)).all()
         reviews = session.execute(select(
             IndependenceReview, Client.name, User.username,
         ).join(Client, Client.id == IndependenceReview.client_id)
@@ -650,24 +1119,20 @@ def create_app(
          .order_by(IndependenceReview.created_at.desc())).all()
         return templates.TemplateResponse(request, "independence.html", {
             "user": user, "clients": clients, "users": users,
-            "engagements": engagements, "reviews": reviews,
+            "engagements": engagements, "reviews": reviews, "independence": request.url.path == "/admin/independence",
             "error": None, "notice": request.query_params.get("notice"),
         })
 
     @application.post("/admin/engagements/assign", response_class=HTMLResponse)
     def assign_engagement(
         request: Request, user_id: int = Form(...), client_id: int = Form(...),
-        service_line: str = Form(...), session: Session = Depends(db_session),
+        service_line: str = Form(...), session: Session = Depends(db_session), user: User = Depends(require_partner),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role != "partner":
-            audit_event(session, user.id, "admin_access_denied", {"action": "assign_engagement"})
-            return PlainTextResponse("Partner access required", status_code=403)
-        client = session.get(Client, client_id)
+        begin_write(session)
+        client = session.scalar(select(Client).where(Client.id == client_id, client_available()))
         assignee = session.get(User, user_id)
-        if client is None or client.deleted_at is not None or assignee is None or not assignee.is_active or assignee.role == "it_admin" or service_line not in SERVICE_LINES:
+        if (client is None or client.deleted_at is not None or assignee is None
+                or not assignee.is_active or not allows_service(assignee.role, service_line)):
             return PlainTextResponse("Invalid engagement assignment", status_code=400)
         existing_lines = set(session.scalars(select(Engagement.service_line).where(
             Engagement.client_id == client_id, Engagement.status == "active",
@@ -703,15 +1168,11 @@ def create_app(
     def record_independence_review(
         request: Request, client_id: int = Form(...), decision: str = Form(...),
         review_text: str = Form(..., min_length=20, max_length=2000),
-        session: Session = Depends(db_session),
+        session: Session = Depends(db_session), user: User = Depends(require_partner),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role != "partner":
-            audit_event(session, user.id, "admin_access_denied", {"action": "record_independence_review"})
-            return PlainTextResponse("Partner access required", status_code=403)
-        if decision not in {"cleared", "prohibited"} or session.get(Client, client_id) is None:
+        begin_write(session)
+        client = session.scalar(select(Client).where(Client.id == client_id, client_available()))
+        if decision not in {"cleared", "prohibited"} or client is None or client.deleted_at is not None:
             return PlainTextResponse("Invalid independence review", status_code=400)
         review_scan = scan_text(review_text)
         if review_scan.findings:
@@ -728,91 +1189,113 @@ def create_app(
         audit_event(session, user.id, "independence_review_recorded", {
             "review_id": review.id, "client_id": client_id, "decision": decision,
         })
-        return RedirectResponse("/admin/engagements?notice=Independence%20review%20recorded", status_code=303)
+        return RedirectResponse("/admin/independence?notice=Independence%20review%20recorded", status_code=303)
+
+    def users_response(request: Request, session: Session, user: User, credentials=None):
+        return templates.TemplateResponse(request, "admin_users.html", {
+            "user": user, "users": session.scalars(select(User).order_by(User.username)).all(),
+            "created_account": credentials, "roles": sorted(ROLES),
+            "notice": request.query_params.get("notice"),
+        }, headers={"Cache-Control": "no-store"})
+
+    def credentials_for(account: User, *, rotate_mfa: bool = True) -> dict:
+        password = secrets.token_urlsafe(18)
+        account.password_hash = hash_password(password)
+        credentials = {"username": account.username, "password": password}
+        if rotate_mfa or not account.totp_secret:
+            secret = pyotp.random_base32()
+            account.totp_secret = secret
+            credentials.update(
+                totp_secret=secret,
+                uri=pyotp.TOTP(secret).provisioning_uri(name=account.username, issuer_name="SAPS Local Lab"),
+            )
+        return credentials
+
+    def managed_account(session: Session, user: User, target_user_id: int) -> User:
+        begin_write(session)
+        if target_user_id == user.id:
+            audit_event(session, user.id, "account_change_denied", {"user_id": target_user_id, "reason": "self"})
+            raise HTTPException(status_code=403, detail="An administrator cannot manage their own account.")
+        target = session.get(User, target_user_id)
+        if target is None:
+            raise HTTPException(status_code=404, detail="User not found")
+        return target
 
     @application.get("/admin/users", response_class=HTMLResponse)
-    def admin_users_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role != "it_admin":
-            audit_event(session, user.id, "admin_access_denied", {"page": "user_management"})
-            return templates.TemplateResponse(request, "error.html", {
-                "code": 403, "heading": "Access denied", "message": "IT administrator access is required to manage accounts.",
-            }, status_code=403)
+    def admin_users_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_it)):
         audit_event(session, user.id, "admin_user_list_viewed", {})
-        users = session.scalars(select(User).order_by(User.username)).all()
-        return templates.TemplateResponse(request, "admin_users.html", {
-            "user": user, "users": users, "created_account": None,
-            "error": None, "notice": request.query_params.get("notice"),
-        })
+        return users_response(request, session, user)
 
     @application.post("/admin/users", response_class=HTMLResponse)
     def create_managed_user(
         request: Request, username: str = Form(..., min_length=3, max_length=80),
-        role: str = Form(...), session: Session = Depends(db_session),
+        role: str = Form(...), session: Session = Depends(db_session), user: User = Depends(require_it),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role != "it_admin":
-            audit_event(session, user.id, "admin_access_denied", {"action": "create_user"})
-            return PlainTextResponse("IT administrator access required", status_code=403)
         username = username.strip()
-        roles = {"partner", "audit_staff", "accounting_staff", "cosec_staff", "it_admin"}
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", username) or role not in roles:
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,80}", username) or role not in ROLES:
             return PlainTextResponse("Choose a valid username and role.", status_code=400)
+        begin_write(session)
         if session.scalar(select(User.id).where(User.username == username)) is not None:
             return PlainTextResponse("That username is already in use.", status_code=409)
-        password = secrets.token_urlsafe(18)
-        totp_secret = pyotp.random_base32()
-        created = User(
-            username=username, role=role, password_hash=hash_password(password),
-            totp_secret=totp_secret, is_active=True,
-        )
+        created = User(username=username, role=role, is_active=True)
+        credentials = credentials_for(created)
         session.add(created)
         session.flush()
-        audit_event(session, user.id, "user_created", {"user_id": created.id, "username": username, "role": role})
-        uri = pyotp.TOTP(totp_secret).provisioning_uri(name=username, issuer_name="SAPS Local Lab")
-        return templates.TemplateResponse(request, "admin_users.html", {
-            "user": user, "users": session.scalars(select(User).order_by(User.username)).all(),
-            "created_account": {"username": username, "password": password,
-                                "totp_secret": totp_secret, "uri": uri},
-            "error": None, "notice": None,
-        })
+        audit_event(session, user.id, "user_created", {"user_id": created.id, "role": role})
+        return users_response(request, session, user, credentials)
 
     @application.post("/admin/users/{target_user_id}/status")
     def set_managed_user_status(
-        target_user_id: int, request: Request, is_active: bool = Form(...),
-        session: Session = Depends(db_session),
+        target_user_id: int, is_active: bool = Form(...),
+        session: Session = Depends(db_session), user: User = Depends(require_it),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role != "it_admin":
-            audit_event(session, user.id, "admin_access_denied", {"action": "change_user_status"})
-            return PlainTextResponse("IT administrator access required", status_code=403)
-        if target_user_id == user.id:
-            return PlainTextResponse("You cannot change your own account status.", status_code=400)
-        target = session.get(User, target_user_id)
-        if target is None:
-            return PlainTextResponse("User not found", status_code=404)
-        target.is_active = is_active
-        audit_event(session, user.id, "user_status_changed", {
-            "user_id": target.id, "is_active": target.is_active,
-        })
+        target = managed_account(session, user, target_user_id)
+        if target.is_active != is_active:
+            target.is_active = is_active
+            revoke_sessions(session, target.id)
+            audit_event(session, user.id, "user_status_changed", {"user_id": target.id, "is_active": is_active})
         return RedirectResponse("/admin/users?notice=Account%20status%20updated", status_code=303)
 
+    @application.post("/admin/users/{target_user_id}/role")
+    def change_managed_user_role(
+        target_user_id: int, role: str = Form(...),
+        session: Session = Depends(db_session), user: User = Depends(require_it),
+    ):
+        target = managed_account(session, user, target_user_id)
+        if role not in ROLES:
+            raise HTTPException(status_code=400, detail="Choose a valid role.")
+        if target.role != role:
+            previous = target.role
+            target.role = role
+            for engagement in session.scalars(select(Engagement).where(
+                Engagement.user_id == target.id, Engagement.status == "active",
+            )):
+                if not allows_service(role, engagement.service_line):
+                    engagement.status = "role_changed"
+            revoke_sessions(session, target.id)
+            audit_event(session, user.id, "user_role_changed", {
+                "user_id": target.id, "old_role": previous, "new_role": role,
+            })
+        return RedirectResponse("/admin/users?notice=Role%20updated", status_code=303)
+
+    @application.post("/admin/users/{target_user_id}/recover")
+    def recover_managed_user(
+        target_user_id: int, request: Request, admin_password: str = Form(..., max_length=256),
+        admin_totp: str = Form("", max_length=12),
+        session: Session = Depends(db_session), user: User = Depends(require_it),
+    ):
+        target = managed_account(session, user, target_user_id)
+        require_mfa = mfa_required(request)
+        if not verify_credentials(user, admin_password, admin_totp, mfa_required=require_mfa):
+            audit_event(session, user.id, "account_recovery_denied", {"user_id": target.id, "reason": "reauthentication"})
+            raise HTTPException(status_code=403, detail="Administrator re-authentication failed.")
+        credentials = credentials_for(target, rotate_mfa=require_mfa)
+        revoke_sessions(session, target.id)
+        audit_event(session, user.id, "account_recovered", {"user_id": target.id})
+        return users_response(request, session, user, credentials)
+
     @application.get("/admin/logs", response_class=HTMLResponse)
-    def admin_logs_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role != "it_admin":
-            audit_event(session, user.id, "admin_access_denied", {"page": "system_logs"})
-            return templates.TemplateResponse(request, "error.html", {
-                "code": 403, "heading": "Access denied", "message": "IT administrator access is required to view system logs.",
-            }, status_code=403)
+    def admin_logs_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_it)):
         audit_event(session, user.id, "admin_system_logs_viewed", {"limit": 250})
         logs = session.scalars(select(AuditLog).order_by(AuditLog.id.desc()).limit(250)).all()
         valid, chain_message = verify_audit_chain(session)
@@ -821,62 +1304,132 @@ def create_app(
             "chain_message": chain_message,
         })
 
-    @application.get("/admin/deletion", response_class=HTMLResponse)
-    def admin_deletion_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role not in {"partner", "it_admin"}:
-            audit_event(session, user.id, "admin_access_denied", {"page": "secure_deletion"})
-            return templates.TemplateResponse(request, "error.html", {
-                "code": 403, "heading": "Access denied", "message": "Partner or IT administrator access is required for secure deletion.",
-            }, status_code=403)
-        audit_event(session, user.id, "admin_deletion_page_viewed", {})
-        clients = session.scalars(select(Client).where(Client.deleted_at.is_(None)).order_by(Client.name)).all()
-        return templates.TemplateResponse(request, "admin_deletion.html", {
-            "user": user, "clients": clients, "deleted": request.query_params.get("deleted"),
-            "error": None,
+    @application.get("/admin/health", response_class=HTMLResponse)
+    def system_health(request: Request, user: User = Depends(require_it)):
+        check = getattr(local_ollama, "health", None)
+        health = check() if check else {"online": False, "models": {}}
+        return templates.TemplateResponse(request, "admin_health.html", {"user": user, "health": health})
+
+    @application.get("/admin/backups", response_class=HTMLResponse)
+    def backup_page(request: Request, user: User = Depends(require_it)):
+        return templates.TemplateResponse(request, "admin_backups.html", {
+            "user": user, "backups": sorted((item.name for item in backup_root.glob("*.fernet")), reverse=True),
         })
 
-    @application.post("/admin/client-deletion", response_class=HTMLResponse)
-    def delete_client_route(
-        request: Request, client_id: int = Form(...), confirmation: str = Form(..., max_length=32),
-        session: Session = Depends(db_session),
+    @application.post("/admin/backups")
+    def create_backup(session: Session = Depends(db_session), user: User = Depends(require_it)):
+        key = os.getenv("SAPS_BACKUP_KEY", "")
+        if not key or key == "generate-a-fernet-key-before-use":
+            return PlainTextResponse("Configure a local backup key first.", status_code=503)
+        output = backup_root / f"saps-{uuid4().hex}.fernet"
+        actor_id = user.id
+        session.rollback()
+        try:
+            create_encrypted_backup(active_database_url, storage_root, output, key, actor_user_id=actor_id)
+        except (ValueError, OSError) as exc:
+            audit_event(session, actor_id, "backup_failed", {"error_type": type(exc).__name__})
+            return PlainTextResponse("Encrypted backup could not be created.", status_code=503)
+        return RedirectResponse("/admin/backups", status_code=303)
+
+    @application.get("/admin/deletion", response_class=HTMLResponse)
+    def admin_deletion_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_deletion_access)):
+        audit_event(session, user.id, "admin_deletion_page_viewed", {})
+        query = select(DeletionRequest, Client.name).join(Client, Client.id == DeletionRequest.client_id)
+        client_ids = select(Engagement.client_id).where(
+            Engagement.user_id == user.id, Engagement.status.in_(("active", "deleted")),
+        )
+        clients = []
+        if user.role == "partner":
+            query = query.where(Client.id.in_(client_ids))
+            clients = session.scalars(select(Client).where(
+                Client.id.in_(client_ids), client_available(),
+                ~Client.id.in_(select(DeletionRequest.client_id)),
+            ).order_by(Client.name)).all()
+        return templates.TemplateResponse(request, "admin_deletion.html", {
+            "user": user, "clients": clients, "requests": session.execute(query.order_by(DeletionRequest.id.desc())).all(),
+        })
+
+    @application.post("/admin/deletion/authorize")
+    def authorize_deletion(
+        client_id: int = Form(...), reason: str = Form(..., min_length=1, max_length=500),
+        session: Session = Depends(db_session), user: User = Depends(require_partner),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
-        if user.role not in {"partner", "it_admin"}:
-            audit_event(session, user.id, "admin_access_denied", {"action": "secure_delete_client"})
-            return PlainTextResponse("Partner or IT administrator access required", status_code=403)
-        client = session.get(Client, client_id)
-        if client is None or client.deleted_at is not None:
-            return PlainTextResponse("Client not found or already deleted", status_code=404)
-        if confirmation != "DELETE":
-            audit_event(session, user.id, "client_deletion_denied", {
-                "client_id": client_id, "reason": "confirmation_mismatch",
-            })
-            return PlainTextResponse("Type DELETE to confirm client data removal.", status_code=400)
-        secure_delete_client(session, storage_root, client_id, user.id, local_vectors)
-        return RedirectResponse("/admin/deletion?deleted=Client%20data%20removed", status_code=303)
+        begin_write(session)
+        client = session.scalar(select(Client).where(Client.id == client_id, client_available()))
+        assigned = session.scalar(select(Engagement.id).where(
+            Engagement.user_id == user.id, Engagement.client_id == client_id, Engagement.status == "active",
+        ).limit(1))
+        if client is None or assigned is None:
+            audit_event(session, user.id, "client_deletion_denied", {"client_id": client_id, "reason": "assignment"})
+            raise HTTPException(status_code=403, detail="An active partner engagement is required.")
+        if session.scalar(select(DeletionRequest.id).where(DeletionRequest.client_id == client_id)) is not None:
+            raise HTTPException(status_code=409, detail="This workspace already has a deletion authorization.")
+        reason = scan_text(reason).redacted_text.strip()
+        if not reason:
+            raise HTTPException(status_code=422, detail="A deletion reason is required.")
+        deletion = DeletionRequest(client_id=client_id, authorized_by=user.id, reason=reason)
+        session.add(deletion)
+        session.flush()
+        audit_event(session, user.id, "client_deletion_authorized", {"client_id": client_id, "request_id": deletion.id})
+        return RedirectResponse("/admin/deletion", status_code=303)
+
+    @application.post("/admin/deletion/{request_id}/execute")
+    def execute_deletion(
+        request_id: int, confirmation: str = Form(..., max_length=32),
+        session: Session = Depends(db_session), user: User = Depends(require_it),
+    ):
+        begin_write(session)
+        deletion = session.get(DeletionRequest, request_id)
+        if deletion is None or deletion.authorized_by == user.id or confirmation != "DELETE":
+            audit_event(session, user.id, "client_deletion_denied", {"request_id": request_id, "reason": "authorization_or_confirmation"})
+            raise HTTPException(status_code=403, detail="A separate partner authorization and DELETE confirmation are required.")
+        if deletion.status == "completed":
+            return RedirectResponse("/admin/deletion", status_code=303)
+        actor_id = user.id
+        if deletion.status != "executing":
+            deletion.status = "executing"
+            deletion.attempted_at = utc_now()
+            deletion.executed_by = actor_id
+            audit_event(session, actor_id, "client_deletion_started", {"request_id": request_id})
+            begin_write(session)
+            session.refresh(deletion)
+        if deletion.status == "completed":
+            return RedirectResponse("/admin/deletion", status_code=303)
+        try:
+            deletion.status = "completed"
+            deletion.executed_by = actor_id
+            deletion.completed_at = utc_now()
+            secure_delete_client(session, storage_root, deletion.client_id, actor_id, local_vectors)
+        except Exception as exc:
+            session.rollback()
+            begin_write(session)
+            deletion = session.get(DeletionRequest, request_id)
+            if deletion.status != "completed":
+                deletion.status = "failed"
+                audit_event(session, actor_id, "client_deletion_failed", {
+                    "request_id": request_id, "error_type": type(exc).__name__,
+                })
+            return PlainTextResponse("Deletion is incomplete. The workspace is locked and IT can retry.", status_code=503)
+        return RedirectResponse("/admin/deletion", status_code=303)
+
+    @application.post("/admin/client-deletion")
+    def delete_client_route(
+        client_id: int = Form(...), session: Session = Depends(db_session), user: User = Depends(require_deletion_access),
+    ):
+        audit_event(session, user.id, "client_deletion_denied", {"client_id": client_id, "reason": "legacy_route"})
+        return PlainTextResponse("Use a recorded partner authorization to execute secure deletion.", status_code=403)
 
     @application.post("/logout")
-    def logout(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is not None:
-            audit_event(session, user.id, "logout", {})
+    def logout(request: Request, user: User = Depends(require_user)):
         request.session.clear()
         return RedirectResponse("/login", status_code=303)
 
     @application.get("/search", response_class=HTMLResponse)
-    def search_page(request: Request, session: Session = Depends(db_session)):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
+    def search_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_staff)):
         return templates.TemplateResponse(
             request, "search.html", {
                 "user": user,
-                "choices": user_engagement_choices(session, user.id),
+                "choices": user_engagement_choices(session, user),
                 "result": None,
                 "error": None,
                 "saved_draft": None,
@@ -888,11 +1441,8 @@ def create_app(
         request: Request,
         client_service: str = Form(..., max_length=64),
         prompt: str = Form(..., max_length=4000),
-        session: Session = Depends(db_session),
+        session: Session = Depends(db_session), user: User = Depends(require_staff),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
         try:
             client_text, service_line = client_service.split(":", maxsplit=1)
             client_id = int(client_text)
@@ -904,7 +1454,7 @@ def create_app(
             draft = save_ai_draft(session, user, client_id, service_line, "local_search_answer", result)
             return templates.TemplateResponse(request, "search.html", {
                 "user": user,
-                "choices": user_engagement_choices(session, user.id),
+                "choices": user_engagement_choices(session, user),
                 "result": result,
                 "error": None,
                 "saved_draft": draft,
@@ -931,7 +1481,7 @@ def create_app(
             error, status_code = "Local retrieval or generation is unavailable. Check that Ollama is running with both configured models.", 503
         return templates.TemplateResponse(request, "search.html", {
             "user": user,
-            "choices": user_engagement_choices(session, user.id),
+            "choices": user_engagement_choices(session, user),
             "result": None,
             "error": error,
             "saved_draft": None,
@@ -939,17 +1489,17 @@ def create_app(
             "submitted_prompt": "",
         }, status_code=status_code)
 
+    @application.post(
+        "/documents/{document_id}/audit", response_class=HTMLResponse, dependencies=[Depends(require_audit)],
+    )
     @application.get("/documents/{document_id}", response_class=HTMLResponse)
     def document_view(
         document_id: int,
         request: Request,
         client_id: int,
         service_line: str,
-        session: Session = Depends(db_session),
+        session: Session = Depends(db_session), user: User = Depends(require_business),
     ):
-        user = current_user(request, session)
-        if user is None:
-            return RedirectResponse("/login", status_code=303)
         try:
             found = retrieval_service.document_by_id(
                 session, user.id, client_id, service_line, document_id
@@ -967,11 +1517,55 @@ def create_app(
                 "message": "No matching document is available in this assigned workspace.",
             }, status_code=404)
         document, content = found
+        report, saved_draft, error, status = None, None, None, 200
+        if request.method == "POST":
+            if not content.strip():
+                error, status = "This document contains no readable text.", 422
+            elif len(content.encode("utf-8")) > MAX_AUDIT_BYTES:
+                error, status = "This document exceeds the audit model input limit. Split it into smaller sections and upload them separately.", 422
+            else:
+                try:
+                    report = analyze_document(local_ollama, content)
+                except InvalidAuditReport:
+                    error, status = "The local model returned an incomplete or ungrounded report. Try generating again.", 502
+                except Exception:
+                    error, status = "Local audit analysis is unavailable. Check that Ollama is running and the configured audit model is installed.", 503
+                if report:
+                    begin_write(session)
+                    # Recheck assignment after the model call and before persisting or displaying output.
+                    try:
+                        retrieval_service.authorize(session, user.id, client_id, service_line)
+                    except AccessDenied:
+                        return PlainTextResponse("Access denied", status_code=403)
+                    saved_draft = Draft(
+                        client_id=client_id, service_line=service_line, draft_type=SYSTEM_AUDIT_DRAFT,
+                        content=report.model_dump_json(), status="draft", prepared_by=user.id,
+                    )
+                    session.add(saved_draft)
+                    session.flush()
+                    for number, procedure in enumerate(report.procedures, 1):
+                        session.add(DraftCitation(
+                            draft_id=saved_draft.id, document_id=document.id,
+                            chunk_id=f"D{document.id}:P{number}", source_excerpt=procedure.source_excerpt,
+                        ))
+                    audit_event(session, user.id, "draft_created", {
+                        "draft_id": saved_draft.id, "document_id": document.id,
+                        "client_id": client_id, "service_line": service_line,
+                        "draft_type": SYSTEM_AUDIT_DRAFT, "citation_count": len(report.procedures),
+                    })
+                else:
+                    audit_event(session, user.id, "system_audit_failed", {
+                        "document_id": document.id, "client_id": client_id,
+                        "service_line": service_line, "status": status,
+                    })
         return templates.TemplateResponse(request, "document_view.html", {
             "user": user,
             "document": document,
             "content": content,
-        })
+            "audit_report": report,
+            "audit_error": error,
+            "saved_draft": saved_draft,
+        }, status_code=status, headers={"Cache-Control": "no-store"})
 
     return application
 

@@ -1,0 +1,20 @@
+﻿<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Company Secretarial Report {{ draft.id }}</title>
+<style>
+body{font:16px system-ui;color:#122638;max-width:68rem;margin:2rem auto;padding:0 1rem}
+header{background:#102940;color:white;border-bottom:.3rem solid #32a99b;padding:1rem}
+details{margin:1rem 0;border:1px solid #c7d4db;padding:.75rem}
+summary,th{font-weight:700}table{width:100%;border-collapse:collapse}td,th{text-align:left;padding:.5rem;border-bottom:1px solid #c7d4db}
+pre{white-space:pre-wrap}
+</style></head><body>
+<header><h1>Company Secretarial Report #{{ draft.id }}</h1><p>SAPS Secure AI Workbench</p></header>
+<dl><dt>Status</dt><dd>Approved for internal use{% if version_number %}, version {{ version_number }}{% endif %}</dd>
+<dt>Preparer</dt><dd>{{ preparer }}</dd><dt>Reviewer</dt><dd>{{ reviewer }}</dd>
+<dt>Approval date</dt><dd>{{ approval.created_at.strftime("%d %b %Y %H:%M") }} UTC</dd></dl>
+<p>Internal approval does not execute a resolution, certify statutory compliance or file a document with SSM.</p>
+{% set cosec_content = content %}
+{% include "partials/cosec_report.html" %}
+<h2>Source references</h2>
+{% for citation in citations %}<details><summary>{{ citation.chunk_id }} &middot; Document {{ citation.document_id }}</summary><pre>{{ citation.source_excerpt }}</pre></details>{% endfor %}
+</body></html>

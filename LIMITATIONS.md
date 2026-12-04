@@ -8,11 +8,7 @@ This project is a synthetic university demonstrator. A passing test proves only 
 - It does not provide disk encryption, encrypted swap, endpoint protection, secure boot, OS access-control policy, container isolation, or protection from another process running as the same user.
 - It does not provide firewall policy, network segmentation, packet capture, DNS filtering, or a host-level egress control. The egress guard patches Python socket APIs in this process; other processes and lower-level paths are outside its scope.
 - The local-only bind and model endpoint do not prove the computer is disconnected from a network. Ollama model installation may download model files separately from app runtime requests.
-- The demo web server does not configure production TLS, reverse-proxy headers, HTTPS-only cookies, network-level rate limiting, or a production deployment topology.
-
-- CSRF protection compares the browser's `Origin` and `Sec-Fetch-Site` headers with the host; it does not use per-form tokens. Login lockout and used one-time codes are held in memory and reset when the app restarts. Lockout also lets someone with local access temporarily lock a known username.
-- Logout clears the browser cookie. Sessions are signed cookies without server-side revocation, so a copied cookie stays usable until it expires or the account is suspended.
-- On 2026-11-30, `pip-audit` reported four advisories for `chromadb` 1.5.9 with no fixed release (CVE-2026-45829, -45830, -45831, -45833). They are described as authentication, authorization, and code-injection flaws. This lab embeds Chroma in-process and runs no Chroma server, which reduces exposure but is not proof that none apply. Never expose a Chroma server from this environment.
+- The demo web server does not configure production TLS, reverse-proxy headers, hardened cookie settings, rate limiting, CSRF protection, or a production deployment topology.
 
 ## Identity, keys, and permissions
 
@@ -34,11 +30,8 @@ This project is a synthetic university demonstrator. A passing test proves only 
 - T8 verifies the injection detector, source escaping/wrapping, and system instruction passed to a mocked model adapter. It does not demonstrate actual prompt-injection resistance for Ollama, any particular model/version, or every attack.
 - Model outputs can be wrong, incomplete, biased, or unsupported even when they cite a retrieved chunk. Citations establish which chunks were supplied, not that a claim is correct or complete.
 - Citation validation checks the demonstrator's claim-line format and that references point to returned chunks. It is not an audit opinion, independent evidence validation, or legal review.
-- Audit rule checks read CSV files with recognizable date and amount columns. They use fixed definitions (non-zero multiples of MYR 1,000, Saturday/Sunday, and rows identical except for a transaction id). They miss other exceptions, other formats, and Malaysian state weekends that differ.
-- Constrained JSON output forces the model to name an authorized source; it does not make the claim true or the chosen source correct.
-- `scripts/live_check.py` runs the real local model on small synthetic files. Each result describes that run only.
-- Search and workflow tests use mocked model adapters. Live model quality, latency, availability, memory use, and behavior under load were not established by those tests.
-- Company-secretarial dates are synthetic exercise data. The application does not determine current statutory deadlines or provide legal advice. Accounting output is a proposal only and is never posted.
+- The main acceptance checks use mocked adapters for predictable authorization and evidence assertions. The optional live System Audit test exercises the installed model on one synthetic working paper. Results depend on the model, input, and host capacity.
+- Compliance AI quotes available source dates and flags questions for professional review. A date in a source can still be incorrect or incomplete. Accounting journals remain unposted proposals. CSV reconciliation depends on the supplied rows and matching keys.
 
 ## Testing scope
 
