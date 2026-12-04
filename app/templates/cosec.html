@@ -1,0 +1,144 @@
+{% extends "base.html" %}
+{% set titles = {"dashboard": "Company Secretarial Dashboard", "engagements": "CoSec Engagements",
+                 "documents": "Corporate Documents", "ai": "CoSec AI", "calendar": "Compliance Calendar"} %}
+{% block document_title %}{{ titles[page] }} | SAPS Secure AI Workbench{% endblock %}
+{% block topbar_title %}{{ titles[page] }}{% endblock %}
+{% block content %}
+<section class="page-heading">
+  <div><h1>{{ titles[page] }}</h1>{% if page == "dashboard" %}<p>Company Secretarial Department</p>{% endif %}</div>
+  {% if page == "documents" or page == "dashboard" %}<a class="btn btn-primary" href="/documents/upload">Upload Documents</a>{% endif %}
+</section>
+{% if error %}<p role="alert" class="alert alert-error">{{ error }}</p>{% endif %}
+{% if page == "dashboard" %}
+  {% include "partials/dashboard_stats.html" %}
+  <section class="card"><div class="card-header"><h2>Recent company secretarial activity</h2></div>
+    <div class="card-body">{% for event in recent %}<p>{{ event.event_type | replace("_", " ") | title }} &middot; {{ event.created_at.strftime("%d %b %Y %H:%M") }} UTC</p>
+    {% else %}<p>No recent activity.</p>{% endfor %}</div>
+  </section>
+{% elif page == "engagements" %}
+  <section class="card table-card"><div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Assigned client</th><th>Client code</th><th>Workspace</th></tr></thead>
+    <tbody>{% for choice in choices %}<tr><td>{{ choice.client_name }}</td><td>{{ choice.code }}</td>
+      <td><a href="/cosec/documents">Corporate Documents</a> &middot; <a href="/cosec/calendar?client_id={{ choice.client_id }}">Calendar</a></td></tr>
+    {% else %}<tr><td colspan="3">No active CoSec engagements.</td></tr>{% endfor %}</tbody>
+  </table></div></section>
+{% elif page == "documents" %}
+  <section class="card table-card"><div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Document</th><th>Detected type</th><th>Client</th><th>Calendar</th></tr></thead>
+    <tbody>{% for document, kind in documents %}<tr><td><a href="/documents/{{ document.id }}?client_id={{ document.client_id }}&amp;service_line=cosec">{{ document.filename }}</a></td>
+      <td>{{ kind or "Corporate document (unclassified)" }}</td>
+      <td>{% for choice in choices if choice.client_id == document.client_id %}{{ choice.client_name }}{% endfor %}</td>
+      <td><a href="/cosec/calendar?client_id={{ document.client_id }}&amp;document_id={{ document.id }}">Extract dates</a></td></tr>
+    {% else %}<tr><td colspan="4">No corporate documents in your assigned engagements.</td></tr>{% endfor %}</tbody>
+  </table></div></section>
+{% elif page == "ai" %}
+  <p>Select one to four redacted records from a single engagement. CoSec AI prepares cited analysis, preliminary resolutions, and questions for professional verification.</p>
+  {% for choice in choices %}
+    {% set available = documents | selectattr("0.client_id", "equalto", choice.client_id) | list %}
+    <section class="card"><div class="card-header"><h2>{{ choice.client_name }}</h2></div>
+      <div class="card-body">
+      {% if available %}
+        <form method="post" action="/cosec/ai" hx-boost="false" class="workflow-form" data-cosec-analysis>
+          <input type="hidden" name="client_id" value="{{ choice.client_id }}">
+          <fieldset><legend>Corporate documents</legend>
+          {% for document, kind in available %}
+            <label class="field"><span><input type="checkbox" name="document_ids" value="{{ document.id }}"> {{ kind or "Corporate document" }} &middot; {{ document.filename }}</span></label>
+          {% endfor %}
+          </fieldset>
+          <details class="source-card"><summary>Compare against a staff-verified regulatory excerpt (optional)</summary>
+            <label class="field"><span>Verified source document</span><select class="select" name="verified_document_id">
+              <option value="">No verified requirement supplied</option>
+              {% for document, kind in available %}<option value="{{ document.id }}">{{ kind or "Corporate document" }} &middot; {{ document.filename }}</option>{% endfor %}
+            </select></label>
+            <label class="field"><span>Exact excerpt from the selected redacted source</span><textarea class="input" name="verified_excerpt" maxlength="400"></textarea></label>
+            <label class="field"><span>Evidence phrase to look for in the other selected records</span><input class="input" name="expected_evidence" maxlength="100"></label>
+            <label><input type="checkbox" name="verified" value="true"> I verified the source and its applicability to this engagement.</label>
+          </details>
+          <button class="btn btn-primary" data-submit-button type="submit"><span class="spinner" aria-hidden="true"></span>Generate CoSec report</button>
+          <p data-submit-status hidden role="status">Analyzing the selected documents with local Ollama.</p>
+        </form>
+      {% else %}<p>Upload a corporate document to this engagement first.</p>{% endif %}
+      </div>
+    </section>
+  {% else %}<div class="empty-state">No active CoSec engagements.</div>{% endfor %}
+{% elif page == "calendar" %}
+  <p>Statuses use the Malaysia calendar date, {{ today.isoformat() }}. Documented dates and internal deadlines are tracked independently from staff-verified statutory deadlines.</p>
+  {% if selected_document %}
+    <section class="card"><div class="card-header"><h2>Documented dates</h2></div><div class="card-body">
+      {% if extracted %}
+        <form method="post" action="/cosec/calendar/tasks" hx-boost="false" class="workflow-form">
+          <input type="hidden" name="client_id" value="{{ selected_client }}">
+          <input type="hidden" name="document_id" value="{{ selected_document }}">
+          <input type="hidden" name="source_kind" value="documented">
+          <label class="field"><span>Date and source excerpt</span><select class="select" name="due_date">
+            {% for day, line in extracted %}<option value="{{ day.isoformat() }}">{{ day.isoformat() }} &middot; {{ line }}</option>{% endfor %}
+          </select></label>
+          <label class="field"><span>Task title</span><input class="input" name="title" maxlength="160" required></label>
+          <label class="field"><span>Description</span><textarea class="input" name="description" maxlength="1200" required></textarea></label>
+          <label class="field"><span>Assigned staff</span><select class="select" name="assignee_id">
+          <option value="">Assign to me</option>
+          {% for scope, staff_id, name in assignees if staff_id != user.id and scope == selected_client %}
+            <option value="{{ staff_id }}">{{ name }} &middot; Client {{ scope }}</option>
+          {% endfor %}
+        </select></label>
+          <button class="btn btn-primary" type="submit">Create task from documented date</button>
+        </form>
+      {% else %}<p>No explicit dates were identified in the selected document.</p>{% endif %}
+    </div></section>
+  {% endif %}
+  {% if choices %}
+    <details class="card"><summary class="card-header">Create a task manually</summary>
+      <div class="card-body"><form action="/cosec/calendar/tasks" method="post" hx-boost="false" class="workflow-form">
+        <label class="field"><span>Assigned engagement</span><select class="select" name="client_id" required>
+          {% for choice in choices %}<option value="{{ choice.client_id }}" {% if selected_client == choice.client_id %}selected{% endif %}>{{ choice.client_name }}</option>{% endfor %}
+        </select></label>
+        <label class="field"><span>Task title</span><input class="input" name="title" maxlength="160" required></label>
+        <label class="field"><span>Description</span><textarea class="input" name="description" maxlength="1200" required></textarea></label>
+        <label class="field"><span>Due date</span><input class="input" name="due_date" type="date" required></label>
+        <label class="field"><span>Deadline source</span><select class="select" name="source_kind">
+          <option value="internal">Internal deadline</option><option value="statutory">Staff-verified statutory deadline</option>
+        </select></label>
+        <label class="field"><span>Source reference</span><input class="input" name="source_reference" maxlength="500" placeholder="Official reference required for statutory deadlines"></label>
+        <label class="field"><span>Supporting document (optional, in this engagement)</span><select class="select" name="document_id">
+          <option value="">No document linked</option>
+          {% for document, kind in documents %}<option value="{{ document.id }}">Client {{ document.client_id }} &middot; {{ kind or document.filename }}</option>{% endfor %}
+        </select></label>
+        <label><input type="checkbox" name="verified" value="true"> I verified the statutory source and its applicability.</label>
+        <label class="field"><span>Assigned staff</span><select class="select" name="assignee_id">
+          <option value="">Assign to me</option>
+          {% for scope, staff_id, name in assignees if staff_id != user.id %}
+            <option value="{{ staff_id }}">{{ name }} &middot; Client {{ scope }}</option>
+          {% endfor %}
+        </select></label>
+        <button class="btn btn-primary" type="submit">Create task</button>
+      </form></div>
+    </details>
+  {% endif %}
+  <section class="card table-card"><div class="table-wrap"><table class="data-table">
+    <thead><tr><th>Task and engagement</th><th>Assigned staff</th><th>Due date and source</th><th>Status</th><th>Completion evidence</th></tr></thead>
+    <tbody>
+      {% for task, client, assignee, owner, scope, status in tasks %}
+        <tr><td><strong>{{ task.title }}</strong><p>{{ client }}</p><p>{{ task.description }}</p></td>
+          <td>{{ assignee }}</td><td>{{ task.due_date.isoformat() }}<p>{{ date_sources[task.source_kind] }}</p>
+          {% if task.source_reference %}<p>{{ task.source_reference }}</p>{% endif %}
+          {% if task.source_document_id %}<a href="/documents/{{ task.source_document_id }}?client_id={{ scope }}&amp;service_line=cosec">Source document</a>{% endif %}</td>
+          <td>{{ status }}</td><td>
+          {% if task.completed_date %}<p>{{ task.completed_date.isoformat() }} &middot; {{ task.evidence }}</p>
+            {% if task.evidence_document_id %}<a href="/documents/{{ task.evidence_document_id }}?client_id={{ scope }}&amp;service_line=cosec">Evidence document</a>{% endif %}
+          {% elif owner == user.id %}<details><summary>Record completion</summary>
+            <form action="/cosec/calendar/tasks/{{ task.id }}/complete" method="post" hx-boost="false" class="workflow-form">
+              <label class="field"><span>Completed on</span><input class="input" type="date" name="completed_date" value="{{ today.isoformat() }}" max="{{ today.isoformat() }}" required></label>
+              <label class="field"><span>Completion evidence</span><textarea class="input" name="evidence" maxlength="1200" required></textarea></label>
+              <label class="field"><span>Evidence document (optional)</span><select class="select" name="evidence_document_id">
+                <option value="">No document linked</option>{% for document, kind in documents if document.client_id == scope %}
+                  <option value="{{ document.id }}">{{ kind or document.filename }} &middot; #{{ document.id }}</option>
+                {% endfor %}
+              </select></label>
+              <button class="btn btn-secondary" type="submit">Mark completed</button>
+            </form></details>
+          {% endif %}</td></tr>
+      {% else %}<tr><td colspan="5">No compliance tasks in your assigned engagements.</td></tr>{% endfor %}
+    </tbody>
+  </table></div></section>
+{% endif %}
+{% endblock %}

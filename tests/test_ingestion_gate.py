@@ -22,7 +22,7 @@ def save_evidence(name, excerpt):
     (evidence_dir / name).write_text(excerpt + "\n", encoding="utf-8")
 
 
-def make_client(tmp_path):
+def make_client(tmp_path, ollama_client=None):
     db_url = f"sqlite:///{(tmp_path / 'ingestion.db').as_posix()}"
     factory = initialize_database(db_url)
     password = secrets.token_urlsafe(24)
@@ -43,7 +43,8 @@ def make_client(tmp_path):
         session.add(Engagement(user_id=user.id, client_id=client_a.id, service_line="audit"))
         client_a_id, client_b_id = client_a.id, client_b.id
     app = create_app(
-        db_url, session_secret=secrets.token_urlsafe(48), data_dir=tmp_path / "data"
+        db_url, session_secret=secrets.token_urlsafe(48), data_dir=tmp_path / "data",
+        ollama_client=ollama_client,
     )
     client = TestClient(app)
     code = pyotp.TOTP(totp_secret).now()

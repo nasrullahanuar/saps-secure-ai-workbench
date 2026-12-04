@@ -1,0 +1,9 @@
+<section class="stats-grid" aria-label="Overview">
+  {% for stat in stats %}
+    <article class="card stat-card"><div>
+      {% if stat.url %}<a class="stat-label" href="{{ stat.url }}">{{ stat.label }}</a>
+      {% else %}<span class="stat-label">{{ stat.label }}</span>{% endif %}
+      <strong class="stat-value">{{ stat.value }}</strong>
+    </div></article>
+  {% endfor %}
+</section>

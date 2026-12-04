@@ -1,0 +1,14 @@
+{% extends "base.html" %}
+{% block document_title %}Backup &amp; Recovery | SAPS Secure AI Workbench{% endblock %}
+{% block content %}
+  <section class="page-heading"><div><h1>Backup &amp; Recovery</h1><p>Encrypted backups are stored in the local backups directory.</p></div>
+    <form action="/admin/backups" method="post" hx-boost="false"><button class="btn btn-primary" type="submit">Create encrypted backup</button></form>
+  </section>
+  <section class="card"><div class="card-body">
+    <h2>Backups</h2>
+    {% if backups %}<ul>{% for backup in backups %}<li><code>{{ backup }}</code></li>{% endfor %}</ul>{% else %}<p>No encrypted backups found.</p>{% endif %}
+    <h2>Restore in maintenance mode</h2>
+    <p>Stop the workbench, then run the restore command from the project directory. Sign in with an active IT administrator account when prompted.</p>
+    <pre>python -m scripts.restore --confirm-offline backups/&lt;backup-file&gt;.fernet</pre>
+  </div></section>
+{% endblock %}

@@ -30,6 +30,9 @@ def record_pass(name: str, message: str) -> None:
 
 
 class StubVectors:
+    def delete_client(self, client_id):
+        return True
+
     def document_hash_matches(self, *args):
         return True
 
@@ -63,6 +66,7 @@ def lab(tmp_path):
         session.add(Document(
             client_id=client.id, service_line="audit", filename="ledger.csv", classification="internal",
             storage_path="documents/1/audit/ledger.csv", content_hash="synthetic-hash",
+            ingestion_status="accepted",
         ))
     app = create_app(db_url, session_secret=secrets.token_urlsafe(48), data_dir=tmp_path,
                      ollama_client=StubOllama(), vector_store=StubVectors())
@@ -155,7 +159,7 @@ def test_logout_is_logged(lab):
 def test_deletion_certificate_and_no_reassignment(lab):
     factory, app, login, _, data_dir = lab
     with factory() as session:
-        certificate = secure_delete_client(session, data_dir, 1, 1, vector_store=object())
+        certificate = secure_delete_client(session, data_dir, 1, 1, vector_store=StubVectors())
         logged = session.scalar(select(AuditLog).where(AuditLog.event_type == "client_data_deleted"))
         assert json.loads(logged.metadata_json) == certificate
         assert certificate["certificate_id"] and len(certificate["manifest_sha256"]) == 64
@@ -188,8 +192,10 @@ def test_ledger_rules_flag_exact_rows():
 
 def test_audit_workflow_includes_cited_rule_findings(lab):
     factory, app, login, _, _ = lab
+    with factory.begin() as session:
+        session.get(User, 1).role = "audit_staff"
     browser = TestClient(app)
-    login(browser)
+    assert login(browser).status_code == 303
     assert browser.post("/workflows/generate", data={"client_service": "1:audit"}).status_code == 200
     with factory() as session:
         content = session.scalar(select(Draft)).content

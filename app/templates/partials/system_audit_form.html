@@ -1,0 +1,4 @@
+<form method="post" action="/documents/{{ audit_document_id }}/audit?client_id={{ audit_client_id }}&amp;service_line={{ audit_service_line }}" data-upload-form hx-boost="false">
+  <button class="btn btn-primary" type="submit" data-submit-button><span class="spinner" aria-hidden="true"></span>Generate Audit Procedures</button>
+  <span hidden data-submit-status role="status">Analysing the document with local Ollama…</span>
+</form>

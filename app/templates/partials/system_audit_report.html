@@ -1,0 +1,49 @@
+<article class="audit-report">
+  <h2>Preliminary system audit report</h2>
+  {% if report_label %}<p>{{ report_label }}</p>{% endif %}
+  {% if report_is_draft %}<p><strong>AI-generated draft</strong> · Independent approval pending.</p>{% endif %}
+  <h3>Document summary</h3>
+  <p>{{ audit_report.summary }}</p>
+  <dl>
+    <dt>Purpose and scope</dt><dd>{{ audit_report.purpose_and_scope }}</dd>
+    <dt>Business processes and information systems</dt><dd>{{ audit_report.processes_and_systems }}</dd>
+    <dt>Administrative controls</dt><dd>{{ audit_report.administrative_controls }}</dd>
+    <dt>Physical controls</dt><dd>{{ audit_report.physical_controls }}</dd>
+    <dt>Technical controls</dt><dd>{{ audit_report.technical_controls }}</dd>
+  </dl>
+  <h3>Overall preliminary risk assessment</h3>
+  <p><strong>{{ audit_report.overall_risk }}</strong> · {{ audit_report.overall_justification }}</p>
+  <p><strong>Verified audit findings</strong> · Pending independent audit testing.</p>
+  {% if audit_report.missing_information %}
+  <h3>Information to obtain</h3>
+  <ul>{% for item in audit_report.missing_information %}<li>{{ item }}</li>{% endfor %}</ul>
+  {% endif %}
+  <h3>Proposed audit procedures</h3>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Proposed audit procedures">
+    <table class="data-table">
+      <thead><tr>
+        {% for column in ['Audit Area', 'Identified Risk', 'Existing Control', 'Control Weakness', 'Risk Level', 'Audit Objective', 'Audit Procedure', 'Audit Evidence', 'Recommendation'] %}
+          <th scope="col">{{ column }}</th>
+        {% endfor %}
+      </tr></thead>
+      <tbody>
+        {% for row in audit_report.procedures %}
+        <tr>
+          <th scope="row">{{ row.area }}</th>
+          <td><strong>Potential risk</strong><p>{{ row.identified_risk }}</p><strong>Documented observation</strong><p>{{ row.documented_observation }}</p><blockquote>{{ row.source_excerpt }}</blockquote></td>
+          <td>{{ row.existing_control }}</td>
+          <td>{{ row.control_weakness }}</td>
+          <td><strong>{{ row.risk_level }}</strong><p>Impact — {{ row.impact }}</p><p>Likelihood — {{ row.likelihood }}</p><p>{{ row.risk_justification }}</p></td>
+          <td>{{ row.objective }}</td>
+          <td><strong>Technique</strong><p>{{ row.technique }}</p><ol>{% for step in row.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+            <strong>Expected control condition</strong><p>{{ row.expected_condition }}</p>
+            {% if row.framework_alignment %}<strong>Framework alignment</strong><p>{{ row.framework_alignment }}</p>{% endif %}
+          </td>
+          <td>{{ row.required_evidence }}</td>
+          <td>{{ row.recommendation }}</td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+</article>
