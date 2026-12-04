@@ -15,8 +15,14 @@
         {% if result.status == 'redacted' %}<span class="badge badge-warning result-status">Redacted</span>{% else %}<span class="badge badge-success result-status">Allowed</span>{% endif %}
       </div>
       <div class="result-metrics"><div><span class="field-hint">Classification</span>{% set classification = result.classification %}{% include 'partials/classification_badge.html' %}</div><div><span class="field-hint">Findings</span><strong>{{ result.finding_count }}</strong></div><div><span class="field-hint">Storage</span><strong>Redacted content only</strong></div></div>
+      {% if result.corporate_kind %}<p>Detected corporate document type: {{ result.corporate_kind }}</p>{% endif %}
       {% if result.categories %}<div><span class="field-label">Detected and redacted</span><ul class="finding-list">{% for category in result.categories %}{% set finding_label = {'mykad': 'NRIC / MyKad pattern', 'passport': 'Passport-like ID', 'bank_account': 'Bank account number', 'tax_identifier': 'Tax identifier', 'api_key': 'API key', 'bearer_token': 'Bearer token', 'client_secret': 'Client secret', 'password': 'Password'}.get(category, category | replace('_', ' ') | title) %}<li><span class="severity-dot" aria-hidden="true"></span>{{ finding_label }} detected - redacted</li>{% endfor %}</ul></div>{% else %}<div class="alert alert-success"><span>Scan clear. The synthetic document was stored under the selected engagement.</span></div>{% endif %}
       <p class="result-note">Matched values are never displayed in this result or included in the audit event.</p>
+      {% set audit_document_id = result.document_id %}
+      {% set audit_client_id = result.client_id %}
+      {% set audit_service_line = result.service_line %}
+      {% include 'partials/system_audit_form.html' %}
+      <a href="/documents/{{ result.document_id }}?client_id={{ result.client_id }}&amp;service_line={{ result.service_line }}#system-audit">View extracted document</a>
     </section>
   {% endif %}
 
@@ -27,7 +33,7 @@
         {% if choices %}
           <form method="post" action="/documents/upload" enctype="multipart/form-data" class="form-stack" data-upload-form hx-boost="false">
             <div class="field"><label for="client-service">Assigned client and service line</label><select class="select" id="client-service" name="client_service" required>{% for choice in choices %}<option value="{{ choice.client_id }}:{{ choice.service_line }}">{{ choice.client_name }} - {{ choice.service_line | title }}</option>{% endfor %}</select><span class="field-hint">Server authorization is checked before the upload is read.</span></div>
-            <div class="field"><span class="field-label">Synthetic document</span><label class="drop-zone" data-drop-zone for="upload-file"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg><strong>Choose a file or drag it here</strong><span data-file-hint>UTF-8 text only - .txt, .csv, or .md - up to 1 MiB</span><input id="upload-file" data-file-input name="file" type="file" accept=".txt,.csv,.md,text/plain,text/csv" required></span></label></div>
+            <div class="field"><span class="field-label">Synthetic document</span><label class="drop-zone" data-drop-zone for="upload-file"><span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" aria-hidden="true"><path d="M12 16V4m0 0L8 8m4-4 4 4"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg><strong>Choose a file or drag it here</strong><span data-file-hint>PDF, DOCX, XLSX, CSV, TXT or Markdown, up to 1 MiB</span><input id="upload-file" data-file-input name="file" type="file" accept=".pdf,.docx,.xlsx,.txt,.csv,.md" required></span></label></div>
             <button class="btn btn-primary" type="submit" data-submit-button><span class="spinner" aria-hidden="true"></span><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="m5 12 4 4L19 6"/></svg>Scan and store safely</button>
           </form>
         {% else %}

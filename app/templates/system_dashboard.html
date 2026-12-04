@@ -1,0 +1,15 @@
+{% extends "base.html" %}
+{% block document_title %}System Dashboard | SAPS Secure AI Workbench{% endblock %}
+{% block topbar_title %}System Dashboard{% endblock %}
+{% block content %}
+  <section class="page-heading"><div><h1>System Dashboard</h1><p>{{ chain_message }}</p></div>
+    <a class="btn btn-secondary" href="/admin/health">Check Ollama health</a>
+  </section>
+  {% include "partials/dashboard_stats.html" %}
+  <section class="card"><div class="card-body draft-actions">
+    <a class="btn btn-secondary" href="/admin/users">User Management</a>
+    <a class="btn btn-secondary" href="/admin/logs">System Logs</a>
+    <a class="btn btn-secondary" href="/admin/backups">Backup &amp; Recovery</a>
+    <a class="btn btn-secondary" href="/admin/deletion">Secure Deletion</a>
+  </div></section>
+{% endblock %}

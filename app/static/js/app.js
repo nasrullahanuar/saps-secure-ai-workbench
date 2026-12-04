@@ -67,14 +67,16 @@
     });
   }
 
-  document.querySelectorAll("[data-upload-form]").forEach((form) => {
-    form.addEventListener("submit", () => {
-      const button = form.querySelector("[data-submit-button]");
-      if (button) {
-        button.classList.add("is-loading");
-        button.disabled = true;
-      }
-    });
+  document.addEventListener("submit", (event) => {
+    const form = event.target;
+    if (!form.matches("[data-upload-form], [data-cosec-analysis]")) return;
+    const button = form.querySelector("[data-submit-button]");
+    if (button) {
+      button.classList.add("is-loading");
+      button.disabled = true;
+    }
+    const status = form.querySelector("[data-submit-status]");
+    if (status) status.hidden = false;
   });
 
   const table = document.querySelector("[data-documents-table]");

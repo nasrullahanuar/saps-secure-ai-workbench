@@ -1,13 +1,21 @@
-"""Authentication checks for password, TOTP, and the protected dashboard."""
+"""Authentication checks for password-only demo and MFA-required sessions."""
 
+import json
+import re
+import time
+from types import SimpleNamespace
+
+import pytest
 import pyotp
 import secrets
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from app.auth import hash_password
+from app.config import get_settings
 from app.database import initialize_database
 from app.main import create_app
-from app.models import Client, Engagement, User
+from app.models import AuditLog, Client, Engagement, User
 
 
 def make_client(tmp_path):
@@ -45,7 +53,7 @@ def test_valid_password_and_totp_open_assigned_dashboard(tmp_path):
         "username": "demo_audit", "password": password, "totp_code": code,
     }, follow_redirects=True)
     assert response.status_code == 200
-    assert "Role:" in response.text and "audit_staff" in response.text
+    assert "Audit Staff" in response.text and "MFA verified" in response.text
     assert "Client A (Fictional)" in response.text and "Audit" in response.text
 
 
@@ -56,3 +64,148 @@ def test_invalid_password_or_totp_is_denied(tmp_path):
     })
     assert response.status_code == 401
     assert "Login failed" in response.text
+
+@pytest.fixture
+def demo_accounts(tmp_path, monkeypatch):
+    monkeypatch.setenv("SAPS_DEMO_MODE", "true")
+    monkeypatch.setenv("MFA_REQUIRED", "false")
+    db_url = f"sqlite:///{(tmp_path / 'local-demo.db').as_posix()}"
+    factory = initialize_database(db_url)
+    credentials = {}
+    with factory.begin() as session:
+        for username, role in (
+            ("demo_partner", "partner"), ("demo_audit", "audit_staff"),
+            ("demo_accounting", "accounting_staff"), ("demo_cosec", "cosec_staff"),
+            ("demo_it_admin", "it_admin"), ("inactive_demo", "audit_staff"),
+        ):
+            password, secret = secrets.token_urlsafe(24), pyotp.random_base32()
+            credentials[username] = (password, secret)
+            session.add(User(username=username, role=role, password_hash=hash_password(password),
+                             totp_secret=secret, is_active=username != "inactive_demo"))
+    return factory, db_url, credentials
+
+
+def local_browser(app, **kwargs):
+    return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000), **kwargs)
+
+
+def test_password_only_demo_all_five_roles_and_denials(demo_accounts):
+    factory, db_url, credentials = demo_accounts
+    app = create_app(db_url)
+    for username, heading, workspace in (
+        ("demo_partner", "Management Dashboard", "Approvals"),
+        ("demo_audit", "Dashboard", "System Audit AI"),
+        ("demo_accounting", "Dashboard", "Accounting AI"),
+        ("demo_cosec", "Company Secretarial Dashboard", "CoSec AI"),
+        ("demo_it_admin", "System Dashboard", "User Management"),
+    ):
+        browser = local_browser(app)
+        page = browser.get("/login")
+        assert "Local demo mode. MFA is disabled." in page.text
+        assert 'name="totp_code"' not in page.text
+        password, _ = credentials[username]
+        login = browser.post("/login", data={"username": username, "password": password}, follow_redirects=False)
+        assert login.status_code == 303 and login.headers["location"] == "/dashboard"
+        dashboard = browser.get(login.headers["location"])
+        assert f"<h1>{heading}</h1>" in dashboard.text and workspace in dashboard.text
+        assert "MFA disabled" in dashboard.text and "MFA verified" not in dashboard.text
+        if username == "demo_it_admin":
+            assert browser.get("/documents/1?client_id=1&service_line=audit").status_code == 403
+        else:
+            assert browser.get("/admin/users").status_code == 403
+        if username == "demo_accounting":
+            assert browser.post("/ai/audit/generate", data={"client_service": "1:audit"}).status_code == 403
+    browser = local_browser(app)
+    for username, password in (
+        ("demo_audit", secrets.token_urlsafe(16)), ("inactive_demo", credentials["inactive_demo"][0]),
+    ):
+        response = browser.post("/login", data={"username": username, "password": password})
+        assert response.status_code == 401 and "Login failed" in response.text
+    with factory() as session:
+        logs = session.scalars(select(AuditLog).where(AuditLog.event_type.in_(("login_success", "login_denied")))).all()
+        assert sum(log.event_type == "login_success" for log in logs) == 5
+        assert sum(log.event_type == "login_denied" for log in logs) == 2
+        assert all(json.loads(log.metadata_json) == {"method": "password_only_demo"} for log in logs)
+        assert all(credential not in log.metadata_json for log in logs
+                   for account in credentials.values() for credential in account)
+
+
+def test_password_only_session_logout_and_expiry(demo_accounts, monkeypatch):
+    _, db_url, credentials = demo_accounts
+    browser = local_browser(create_app(db_url, session_timeout_seconds=30), follow_redirects=False)
+    password, _ = credentials["demo_audit"]
+    sign_in = {"username": "demo_audit", "password": password}
+
+    assert browser.post("/login", data=sign_in).status_code == 303
+    assert browser.get("/").headers["location"] == "/dashboard"
+    assert browser.post("/logout").headers["location"] == "/login"
+    assert browser.get("/dashboard").headers["location"] == "/login"
+
+    assert browser.post("/login", data=sign_in).status_code == 303
+    now = time.time()
+    monkeypatch.setattr("app.main.time", SimpleNamespace(time=lambda: now + 31))
+    expired = browser.get("/dashboard")
+    assert expired.status_code == 303 and expired.headers["location"] == "/login"
+
+
+def test_reenabled_mfa_rejects_password_only_session_and_accepts_existing_totp(demo_accounts, monkeypatch):
+    _, db_url, credentials = demo_accounts
+    session_secret = secrets.token_urlsafe(48)
+    browser = local_browser(create_app(db_url, session_secret=session_secret), follow_redirects=False)
+    password, secret = credentials["demo_partner"]
+    data = {"username": "demo_partner", "password": password}
+    assert browser.post("/login", data=data).status_code == 303
+
+    monkeypatch.setenv("MFA_REQUIRED", "true")
+    mfa_browser = local_browser(create_app(db_url, session_secret=session_secret),
+                                follow_redirects=False, cookies=browser.cookies)
+    assert mfa_browser.get("/dashboard").headers["location"] == "/login"
+    assert 'name="totp_code"' in mfa_browser.get("/login").text
+    assert mfa_browser.post("/login", data=data).status_code == 401
+    result = mfa_browser.post("/login", data={**data, "totp_code": pyotp.TOTP(secret).now()})
+    assert result.status_code == 303
+    assert "MFA verified" in mfa_browser.get("/dashboard").text
+
+
+def test_non_loopback_requests_still_require_mfa(demo_accounts):
+    _, db_url, credentials = demo_accounts
+    app = create_app(db_url)
+    password, _ = credentials["demo_audit"]
+    data = {"username": "demo_audit", "password": password}
+    browser = TestClient(app, base_url="http://127.0.0.1:8000", client=("192.0.2.20", 50000))
+    assert 'name="totp_code"' in browser.get("/login").text
+    assert browser.post("/login", data=data).status_code == 401
+    untrusted = TestClient(app, base_url="http://demo.example", client=("127.0.0.1", 50000))
+    assert untrusted.get("/login").status_code == 400
+    assert untrusted.post("/login", data=data).status_code == 400
+
+
+@pytest.mark.parametrize(("demo_mode", "required"), [("", ""), ("false", "false"), ("true", ""), ("true", "typo")])
+def test_mfa_requirement_fails_closed(monkeypatch, demo_mode, required):
+    monkeypatch.setenv("SAPS_DEMO_MODE", demo_mode)
+    monkeypatch.setenv("MFA_REQUIRED", required)
+    assert get_settings().mfa_required
+
+
+def test_demo_account_creation_and_password_recovery_leave_mfa_optional(demo_accounts):
+    factory, db_url, credentials = demo_accounts
+    browser = local_browser(create_app(db_url))
+    assert browser.post("/login", data={
+        "username": "demo_it_admin", "password": credentials["demo_it_admin"][0],
+    }, follow_redirects=False).status_code == 303
+    assert 'name="admin_totp"' not in browser.get("/admin/users").text
+    created = browser.post("/admin/users", data={"username": "synthetic_new_user", "role": "audit_staff"})
+    assert created.status_code == 200
+    assert "Optional authenticator setup" in created.text
+    password = re.search(r"<dt>Demo password</dt><dd><code>([^<]+)</code>", created.text).group(1)
+    app = browser.app
+    new_browser = local_browser(app)
+    assert new_browser.post("/login", data={"username": "synthetic_new_user", "password": password},
+                            follow_redirects=False).status_code == 303
+    with factory() as session:
+        audit_id = session.scalar(select(User.id).where(User.username == "demo_audit"))
+        assert session.scalar(select(User.totp_secret).where(User.username == "synthetic_new_user"))
+    recovered = browser.post(f"/admin/users/{audit_id}/recover", data={"admin_password": credentials["demo_it_admin"][0]})
+    assert recovered.status_code == 200
+    with factory() as session:
+        assert session.get(User, audit_id).totp_secret == credentials["demo_audit"][1]

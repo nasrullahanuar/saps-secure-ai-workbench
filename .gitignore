@@ -13,3 +13,10 @@ logs/
 *.sqlite
 *.sqlite3
 saps_lab.egg-info/
+
+# Local uploads, vector stores, and temporary files
+/uploads/
+/vectors/
+/chroma/
+*.tmp
+*.temp

@@ -1,0 +1,27 @@
+{% if reviews[draft.id] %}
+  <details class="draft-citations" {% if draft.status == "rejected" %}open{% endif %}>
+    <summary>Review history</summary>
+    {% for review, version_number in reviews[draft.id] %}
+      <div class="source-card">
+        <strong>{{ status_labels.get(review.decision, review.decision | title) }}</strong>
+        <p>{{ "Version " ~ version_number if version_number else "Legacy review" }} &middot; User #{{ review.reviewer_id }} &middot; {{ review.created_at.strftime('%d %b %Y %H:%M') }} UTC</p>
+        {% if review.comments %}<pre>{{ review.comments }}</pre>{% endif %}
+      </div>
+    {% endfor %}
+  </details>
+{% endif %}
+{% if versions[draft.id] %}
+  <details class="draft-citations">
+    <summary>Submitted versions</summary>
+    {% for version in versions[draft.id] %}
+      <details class="source-card">
+        <summary>Version {{ version.number }} &middot; {{ version.submitted_at.strftime('%d %b %Y %H:%M') }} UTC</summary>
+        <pre>{{ version.content }}</pre>
+        {% for citation in version.citations %}
+          <p><a href="/documents/{{ citation.document_id }}?client_id={{ draft.client_id }}&amp;service_line={{ draft.service_line }}">{{ citation.chunk_id }}</a></p>
+          <pre>{{ citation.source_excerpt }}</pre>
+        {% endfor %}
+      </details>
+    {% endfor %}
+  </details>
+{% endif %}

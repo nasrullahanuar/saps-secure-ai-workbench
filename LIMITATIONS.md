@@ -39,6 +39,8 @@ This project is a synthetic university demonstrator. A passing test proves only 
 - `scripts/live_check.py` runs the real local model on small synthetic files. Each result describes that run only.
 - Search and workflow tests use mocked model adapters. Live model quality, latency, availability, memory use, and behavior under load were not established by those tests.
 - Company-secretarial dates are synthetic exercise data. The application does not determine current statutory deadlines or provide legal advice. Accounting output is a proposal only and is never posted.
+- The main acceptance checks use mocked adapters for predictable authorization and evidence assertions. The optional live System Audit test exercises the installed model on one synthetic working paper. Results depend on the model, input, and host capacity.
+- Compliance AI quotes available source dates and flags questions for professional review. A date in a source can still be incorrect or incomplete. Accounting journals remain unposted proposals. CSV reconciliation depends on the supplied rows and matching keys.
 
 ## Testing scope
 
