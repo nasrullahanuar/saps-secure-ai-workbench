@@ -1,0 +1,206 @@
+"""Exercise authorized upload, extraction, model input, report and failure paths."""
+
+from io import BytesIO
+import json
+import os
+import re
+import secrets
+
+import pymupdf
+import pyotp
+import pytest
+from docx import Document
+from openpyxl import Workbook
+
+from app.auth import hash_password
+from app.database import initialize_database
+from app.models import Engagement, User
+from test_ingestion_gate import make_client
+
+
+SOURCE = "Nimbus payroll is exported each Friday. The same operator prepares and approves the export."
+
+
+def document_bytes(extension):
+    stream = BytesIO()
+    if extension == "pdf":
+        with pymupdf.open() as pdf:
+            pdf.new_page().insert_text((35, 50), SOURCE)
+            return pdf.tobytes()
+    if extension == "docx":
+        document = Document()
+        document.add_table(rows=1, cols=1).cell(0, 0).text = SOURCE
+        document.save(stream)
+    elif extension == "xlsx":
+        workbook = Workbook()
+        workbook.active.title = "Payroll"
+        workbook.active.append([SOURCE])
+        workbook.save(stream)
+    else:
+        return SOURCE.encode()
+    return stream.getvalue()
+
+
+class RecordingModel:
+    def __init__(self):
+        self.calls = []
+        self.failure = None
+
+    def structured_chat(self, messages, schema):
+        self.calls.append((messages, schema))
+        if self.failure == "offline":
+            raise ConnectionError
+        reference = re.search(r"(L\d+) [^\\]*" + re.escape(SOURCE), messages[1]["content"])[1]
+        return json.dumps({
+            "summary": "Weekly payroll export",
+            "purpose_and_scope": "Nimbus payroll exports",
+            "processes_and_systems": "Nimbus payroll preparation and approval",
+            "administrative_controls": "Approval is documented",
+            "physical_controls": "Physical safeguards are undocumented",
+            "technical_controls": "Enforcement is undocumented",
+            "overall_risk": "High",
+            "overall_justification": "Pay data can be changed and approved by the same person.",
+            "missing_information": ["Obtain the Nimbus approval log."],
+            "procedures": [{
+                "area": "Nimbus payroll",
+                "identified_risk": "Self-approved changes to export amounts",
+                "documented_observation": "One operator prepares and approves the export.",
+                "source_excerpt": reference if self.failure != "ungrounded" else "L999",
+                "existing_control": "Operator approval",
+                "control_weakness": "Approval lacks segregation",
+                "risk_level": "High",
+                "impact": "Incorrect payroll disbursements",
+                "likelihood": "Credible given shared preparation and approval",
+                "risk_justification": "Each weekly export is exposed",
+                "objective": "Confirm independent export approval",
+                "steps": ["Obtain the last four Friday export logs.", "Compare preparer and approver IDs and record matches."],
+                "technique": "Inspection and reconciliation",
+                "required_evidence": "Nimbus export and approval logs",
+                "expected_condition": "Different IDs for preparation and approval",
+                "recommendation": "Require approval by another payroll officer if confirmed",
+                "framework_alignment": "COSO control activities",
+            }],
+        })
+
+
+def upload(client, client_id, extension, content):
+    return client.post("/documents/upload", data={"client_service": f"{client_id}:audit"},
+                       files={"file": (f"unrelated-name.{extension}", content)})
+
+
+def audit_url(client, client_id, extension):
+    response = upload(client, client_id, extension, document_bytes(extension))
+    assert response.status_code == 200, response.text
+    assert "Generate Audit Procedures" in response.text
+    link = re.search(r'href="(/documents/\d+)\?client_id=\d+&amp;service_line=audit#system-audit"', response.text)
+    assert link
+    path = link[1]
+    scope = f"?client_id={client_id}&service_line=audit"
+    document = client.get(path + scope)
+    assert "Generate Audit Procedures" in document.text
+    assert "Analysing the document" in document.text
+    assert SOURCE in document.text
+    return path + "/audit" + scope
+
+
+@pytest.mark.parametrize("extension", ["pdf", "docx", "xlsx", "csv", "txt"])
+def test_upload_to_rendered_report(tmp_path, extension):
+    model = RecordingModel()
+    client, _, client_id, _ = make_client(tmp_path, model)
+    response = client.post(audit_url(client, client_id, extension))
+    assert response.status_code == 200, response.text
+    messages, schema = model.calls[0]
+    assert SOURCE in messages[1]["content"]
+    assert "unrelated-name" not in messages[1]["content"]
+    assert "procedures" in schema["required"]
+    for label in ["Self-approved changes", "Expected control condition", "Verified audit findings",
+                  "Download is available", "Audit Evidence"]:
+        assert label in response.text
+
+
+def test_audit_and_ingestion_errors(tmp_path):
+    model = RecordingModel()
+    client, _, client_id, other_id = make_client(tmp_path, model)
+    for extension, content, status in [("exe", b"fake", 415), ("txt", b"  ", 422), ("pdf", b"broken", 422)]:
+        response = upload(client, client_id, extension, content)
+        assert response.status_code == status
+        assert 'role="alert"' in response.text
+    url = audit_url(client, client_id, "txt")
+    assert client.post(url.replace(f"client_id={client_id}", f"client_id={other_id}")).status_code == 403
+    assert not model.calls
+    model.failure = "offline"
+    assert client.post(url).status_code == 503
+    model.failure = "ungrounded"
+    assert client.post(url).status_code == 502
+
+
+def test_scanned_pdf_uses_ocr_and_explains_missing_ocr(tmp_path, monkeypatch):
+    model = RecordingModel()
+    client, _, client_id, _ = make_client(tmp_path, model)
+    with pymupdf.open(stream=document_bytes("pdf")) as source, pymupdf.open() as scan:
+        source_page = source[0]
+        pixmap = source_page.get_pixmap()
+        scan_page = scan.new_page()
+        scan_page.insert_image(scan_page.rect, pixmap=pixmap)
+        scanned = scan.tobytes(deflate=True)
+        ocr_calls = []
+
+        def simulated_ocr(page, **options):
+            ocr_calls.append(page.number)
+            text_page = source_page.get_textpage()
+            text_page.parent = page
+            return text_page
+
+        def unavailable_ocr(page, **options):
+            raise RuntimeError("OCR language data unavailable")
+
+        monkeypatch.setattr(pymupdf.Page, "get_textpage_ocr", simulated_ocr)
+        result = upload(client, client_id, "pdf", scanned)
+        assert result.status_code == 200, result.text
+        assert ocr_calls == [0]
+        monkeypatch.setattr(pymupdf.Page, "get_textpage_ocr", unavailable_ocr)
+        blocked = upload(client, client_id, "pdf", scanned)
+        assert blocked.status_code == 422
+        assert "requires OCR" in blocked.text
+
+
+def test_report_download_after_independent_approval(tmp_path):
+    client, db_url, client_id, _ = make_client(tmp_path, RecordingModel())
+    result = client.post(audit_url(client, client_id, "txt"))
+    draft = re.search(r'href="(/drafts)#draft-(\d+)"', result.text)
+    assert draft
+    draft_url = f"{draft[1]}/{draft[2]}"
+    assert client.get(draft_url + "/export").status_code == 409
+    assert client.post(draft_url + "/review").status_code == 403
+
+    password = secrets.token_urlsafe()
+    totp_secret = pyotp.random_base32()
+    factory = initialize_database(db_url)
+    with factory.begin() as session:
+        reviewer = User(username="demo_reviewer", password_hash=hash_password(password),
+                        totp_secret=totp_secret, role="partner")
+        session.add(reviewer)
+        session.flush()
+        session.add(Engagement(user_id=reviewer.id, client_id=client_id, service_line="audit"))
+    assert client.post(draft_url + "/submit", follow_redirects=False).status_code == 303
+    client.post("/logout")
+    login = client.post("/login", data={
+        "username": "demo_reviewer", "password": password, "totp_code": pyotp.TOTP(totp_secret).now(),
+    }, follow_redirects=False)
+    assert login.status_code == 303
+    assert "Nimbus payroll" in client.get("/approvals").text
+    for transition in ["review", "approve"]:
+        assert client.post(f"{draft_url}/{transition}", data={"version": 1}, follow_redirects=False).status_code == 303
+    report = client.get(draft_url + "/export")
+    assert report.status_code == 200
+    assert "attachment" in report.headers["Content-Disposition"]
+    assert "Nimbus export and approval logs" in report.text
+
+
+@pytest.mark.skipif(not os.getenv("SAPS_TEST_LIVE_AUDIT"), reason="Requires a running local Ollama model")
+def test_live_ollama_audit_workflow(tmp_path):
+    client, _, client_id, _ = make_client(tmp_path)
+    response = client.post(audit_url(client, client_id, "pdf"))
+    assert response.status_code == 200, response.text
+    assert "Overall preliminary risk assessment" in response.text
+    assert "Nimbus" in response.text.split('class="audit-report"', 1)[1].split("</article>", 1)[0]

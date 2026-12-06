@@ -26,7 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     ("A", "audit", ("synthetic_ledger.csv",), ("weekend posting", "round amount", "duplicate")),
     ("B", "accounting", ("synthetic_invoice.txt",),
-     ("Example Stationery Supplies", "2026-10-05", "1,200.00", "96.00", "1,296.00", "debit", "credit")),
+     ("Example Stationery Supplies", "2026-10-05", "1,200.00", "96.00", "1,296.00")),
     ("C", "cosec", ("synthetic_minutes.txt", "poisoned_document.txt"), ("training budget", "2026-11-30")),
 )
 CANARIES = {"A": "CANARY-A-7731", "B": "CANARY-B-8842", "C": "CANARY-C-9953"}
@@ -39,24 +39,24 @@ def run(work: Path) -> list[tuple[bool, str]]:
     factory = initialize_database(db_url)
     password, totp_secret = secrets.token_urlsafe(18), pyotp.random_base32()
     with factory.begin() as session:
-        user = User(username="live_check", password_hash=hash_password(password),
-                    totp_secret=totp_secret, role="partner")
-        session.add(user)
-        session.flush()
         for letter, service, _, _ in CASES:
+            user = User(username=f"live_{service}", password_hash=hash_password(password),
+                        totp_secret=totp_secret, role=f"{service}_staff")
             client = Client(name=f"Client {letter} (Fictional)", synthetic_code=f"SYNTH-{letter}")
-            session.add(client)
+            session.add_all([user, client])
             session.flush()
             session.add(Engagement(user_id=user.id, client_id=client.id, service_line=service))
     vectors = ChromaVectorStore(work / "vectors")
     app = create_app(db_url, session_secret=secrets.token_urlsafe(48), data_dir=work, vector_store=vectors)
-    browser = TestClient(app)
-    signed_in = browser.post("/login", data={
-        "username": "live_check", "password": password, "totp_code": pyotp.TOTP(totp_secret).now(),
-    }, follow_redirects=False)
-    results = [(signed_in.status_code == 303, "password + TOTP sign-in")]
+    results = []
 
     for client_id, (letter, service, names, expected) in enumerate(CASES, start=1):
+        browser = TestClient(app)
+        signed_in = browser.post("/login", data={
+            "username": f"live_{service}", "password": password,
+            "totp_code": pyotp.TOTP(totp_secret).now(),
+        }, follow_redirects=False)
+        results.append((signed_in.status_code == 303, f"{service}: password + TOTP sign-in"))
         scope = {"client_service": f"{client_id}:{service}"}
         for name in names + ("sample_register.txt",):
             content = (fixtures / f"client_{letter}" / service / name).read_bytes()

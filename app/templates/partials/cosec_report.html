@@ -1,0 +1,11 @@
+{% for title, lines in cosec_sections(cosec_content) %}
+<details class="source-card" {% if loop.first %}open{% endif %}>
+  <summary>{{ title }}</summary>
+  {% set table_rows = lines | select("contains_pipe") | list %}
+  {% if table_rows %}<div class="table-wrap"><table class="data-table"><tbody>
+    {% for line in table_rows %}{% set cells = line.split(" | ", 1) %}<tr><th scope="row">{{ cells[0] }}</th><td>{{ cells[1] }}</td></tr>{% endfor %}
+  </tbody></table></div>{% endif %}
+  {% set items = lines | reject("contains_pipe") | list %}
+  {% if items %}<ul>{% for line in items %}<li>{{ line }}</li>{% endfor %}</ul>{% endif %}
+</details>
+{% endfor %}

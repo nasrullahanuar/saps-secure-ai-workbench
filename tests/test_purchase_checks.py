@@ -106,7 +106,7 @@ def test_audit_workflow_draft_includes_cited_purchase_findings(tmp_path):
         session.add(Engagement(user_id=user.id, client_id=client.id, service_line="audit"))
         session.add(Document(
             client_id=client.id, service_line="audit", filename="purchases.csv", classification="internal",
-            storage_path="documents/1/audit/purchases.csv", content_hash="synthetic-hash",
+            storage_path="documents/1/audit/purchases.csv", content_hash="synthetic-hash", ingestion_status="accepted",
         ))
     app = create_app(db_url, session_secret=secrets.token_urlsafe(48), data_dir=tmp_path,
                      ollama_client=StubOllama(), vector_store=StubVectors())

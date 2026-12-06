@@ -8,6 +8,7 @@ import pyotp
 from sqlalchemy import select
 
 from app.auth import hash_password
+from app.config import get_settings
 from app.database import initialize_database
 from app.models import AuditLog, Client, Engagement, User
 
@@ -28,6 +29,7 @@ DEMO_USERS = (
 
 
 def seed(database_url: str | None = None, reset_credentials: bool = False) -> None:
+    require_mfa = get_settings().mfa_required
     factory = initialize_database(database_url)
     with factory.begin() as session:
         clients = {}
@@ -101,6 +103,8 @@ def seed(database_url: str | None = None, reset_credentials: bool = False) -> No
             )
             print(f"\n{username} ({role})")
             print(f"  Demo password: {password}")
+            if not require_mfa:
+                print("  Optional authenticator setup for future MFA:")
             print(f"  TOTP secret: {totp_secret}")
             print(f"  Authenticator URI: {provisioning_uri}")
     print(

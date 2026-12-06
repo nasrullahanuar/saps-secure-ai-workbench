@@ -1,16 +1,62 @@
 {% extends "base.html" %}
-{% block document_title %}Workflows | SAPS Secure AI Workbench{% endblock %}
-{% block topbar_title %}Workspace / Guided workflows{% endblock %}
+{% block document_title %}{{ module.title }} | SAPS Secure AI Workbench{% endblock %}
+{% block topbar_title %}{{ module.title }}{% endblock %}
 {% block content %}
-  <section class="page-heading"><div><p class="eyebrow">Source-grounded work</p><h1>Professional services workflows</h1><p>Each generated result is saved as a draft with citations from your assigned synthetic engagement.</p></div><span class="badge badge-success">Local Ollama</span></section>
-  <div class="draft-banner"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 2.5 18 17H2L10 2.5Z"/><path d="M10 7v4m0 2.5v.1"/></svg>AI-generated draft - not audit evidence / not an approved entry / not a filed document</div>
+  {% macro engagement_picker() %}
+    <label class="field"><span>Assigned client</span><select class="select" name="client_service" required>
+      {% for choice in choices %}
+        {% set value = choice.client_id|string ~ ':' ~ choice.service_line %}
+        <option value="{{ value }}" {% if selected_client_service == value %}selected{% endif %}>{{ choice.client_name }}</option>
+      {% endfor %}
+    </select></label>
+  {% endmacro %}
+  <section class="page-heading"><div><h1>{{ module.title }}</h1></div></section>
+  <div class="draft-banner">{% if saved_draft and saved_draft.type == "accounting_reconciliation" %}Working draft &middot; verify source coverage before submission{% else %}AI-generated draft - not audit evidence / not an approved entry / not a filed document{% endif %}</div>
   {% if error %}<div class="alert alert-error page-alert" role="alert">{{ error }}</div>{% endif %}
-  {% if saved_draft %}<section class="card answer-card"><div class="card-header"><div><h2>{{ saved_draft.title }}</h2><p>Saved as Draft #{{ saved_draft.id }}. Review the claims and citations before requesting review.</p></div><a class="btn btn-secondary" href="/drafts">Open drafts</a></div><div class="card-body"><pre class="workflow-output">{{ saved_draft.content }}</pre></div></section>{% endif %}
-  {% for service_line, workflow in workflows.items() %}
-    {% set namespace = namespace(available=false) %}{% for choice in choices %}{% if choice.service_line == service_line %}{% set namespace.available = true %}{% endif %}{% endfor %}
-    {% if namespace.available %}
-    <section class="card workflow-card"><div class="card-header"><div><p class="eyebrow">{{ service_line | title }}</p><h2>{{ workflow.title }}</h2></div><span class="badge badge-info">Creates a cited draft</span></div><div class="card-body"><p>{% if service_line == 'audit' %}Review the synthetic general ledger for round amounts, weekend postings, and duplicates.{% elif service_line == 'accounting' %}Extract invoice fields and suggest a draft journal classification. Nothing is posted.{% else %}Use synthetic registers and minutes to draft a resolution template and source-stated deadline checklist.{% endif %}</p><form method="post" action="/workflows/generate" class="workflow-form" hx-boost="false"><label class="field"><span>Assigned client and service line</span><select class="select" name="client_service" required>{% for choice in choices if choice.service_line == service_line %}<option value="{{ choice.client_id }}:{{ choice.service_line }}" {% if selected_client_service == choice.client_id|string + ':' + choice.service_line %}selected{% endif %}>{{ choice.client_name }} - {{ choice.service_line | title }}</option>{% endfor %}</select></label><button class="btn btn-primary" type="submit" data-submit-button><span class="spinner" aria-hidden="true"></span>Generate {{ workflow.title | lower }}</button></form></div></section>
+  {% if saved_draft %}
+    <section class="card answer-card">
+      <div class="card-header"><div><h2>{{ saved_draft.title }}</h2><p>Saved as Draft #{{ saved_draft.id }}</p></div>
+        <a class="btn btn-secondary" href="/drafts#draft-{{ saved_draft.id }}">Review draft and citations</a></div>
+      <div class="card-body">
+        {% if saved_draft.type == "accounting_journal_proposal" %}<p><strong>Journal entry proposals &middot; unposted</strong></p>{% endif %}
+        <pre class="workflow-output">{{ saved_draft.content }}</pre>
+      </div>
+    </section>
+  {% endif %}
+  {% if service == "audit" %}
+    <section class="card"><div class="card-header"><div><h2>Generate audit procedures</h2><p>Select an audit document to assess controls, risks, and preliminary procedures.</p></div></div>
+      <div class="card-body">
+        {% if audit_documents %}
+          <ul>{% for document in audit_documents %}<li><a href="/documents/{{ document.id }}?client_id={{ document.client_id }}&amp;service_line=audit#system-audit">{{ document.filename }}</a></li>{% endfor %}</ul>
+        {% else %}
+          <a class="btn btn-secondary" href="/documents/upload">Upload an audit working paper</a>
+        {% endif %}
+      </div>
+    </section>
+  {% endif %}
+  {% if choices %}
+    <section class="card workflow-card">
+      <div class="card-header"><div><h2>{{ workflow.title }}</h2><p>{{ workflow.description }}</p></div></div>
+      <div class="card-body">
+        <form method="post" action="/ai/{{ module.slug }}/generate" class="workflow-form" hx-boost="false">
+          {{ engagement_picker() }}
+          <button class="btn btn-primary" type="submit" data-submit-button><span class="spinner" aria-hidden="true"></span>Generate cited draft</button>
+        </form>
+      </div>
+    </section>
+    {% if service == "accounting" %}
+      <section class="card workflow-card">
+        <div class="card-header"><div><h2>Duplicate and reconciliation checks</h2><p>Compare registered CSV rows by supplier, invoice number, and currency.</p></div></div>
+        <div class="card-body">
+          <p>Use <code>supplier,invoice_number,currency,invoice_total</code> for invoices and <code>supplier,invoice_number,currency,posted_amount</code> for ledger records. Use one decimal-amount row per invoice or ledger entry and a three-letter currency code.</p>
+          <form method="post" action="/ai/accounting/generate" class="workflow-form" hx-boost="false">
+            {{ engagement_picker() }}<input type="hidden" name="task" value="reconcile">
+            <button class="btn btn-primary" type="submit" data-submit-button><span class="spinner" aria-hidden="true"></span>Run structured checks</button>
+          </form>
+        </div>
+      </section>
     {% endif %}
-  {% endfor %}
-  {% if not choices %}<div class="empty-state"><strong>No workflow engagements assigned</strong>Ask a partner to assign a client and service line first.</div>{% endif %}
+  {% else %}
+    <div class="empty-state"><strong>No engagements assigned</strong></div>
+  {% endif %}
 {% endblock %}

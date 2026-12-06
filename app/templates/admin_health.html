@@ -1,0 +1,11 @@
+{% extends "base.html" %}
+{% block document_title %}System Health | SAPS Secure AI Workbench{% endblock %}
+{% block content %}
+  <section class="page-heading"><div><h1>System Health</h1><p>Ollama is {{ "reachable" if health.online else "unavailable" }} at the configured local endpoint.</p></div>
+    <a class="btn btn-secondary" href="/admin/health">Refresh</a></section>
+  {% if health.models %}
+    <section class="card table-card"><table class="data-table"><thead><tr><th>Purpose</th><th>Configured model</th><th>Status</th></tr></thead>
+      <tbody>{% for purpose, (model, installed) in health.models.items() %}<tr><td>{{ purpose }}</td><td>{{ model }}</td><td>{{ "Installed" if installed else "Missing" }}</td></tr>{% endfor %}</tbody>
+    </table></section>
+  {% endif %}
+{% endblock %}

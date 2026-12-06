@@ -18,9 +18,9 @@ The system checks the purchase order, goods received, supplier invoice, supplier
 3. **Convert.** Excel (`.xlsx`) and text PDFs are turned into text. Macros, scanned PDFs, corrupt files and other file types are refused and logged.
 4. **Privacy scan.** Secrets, MyKad-pattern numbers and bank numbers are redacted *before* anything is stored. Bank numbers become a keyed fingerprint such as `[REDACTED-NUM-...]`, so two records with the same bank account can still be matched without storing the number.
 5. **Store.** Only the scanned text is kept. The audit log records metadata (file type, SHA-256 hash, decision), never content.
-6. **Run the audit workflow.** Rule-based checks run on every CSV and one-sheet Excel file for that client.
+6. **Run the audit workflow.** On **System Audit AI**, click **Generate cited draft** on the **Audit exception risk note** card. Rule-based checks run on every CSV and one-sheet Excel file for that client.
 7. **Draft.** The result is saved as a draft with the banner *AI-generated draft - not audit evidence*. Every line cites its source chunk, for example `[D3:C0]`.
-8. **Approve.** Draft → Reviewed → Approved by a **different** user. Only Approved drafts can be exported.
+8. **Approve.** The preparer submits the draft to a partner, who starts review, then approves or rejects it with comments. The approver must be a **different** user. Only approved reports can be downloaded.
 
 ## 3. The four check groups
 
@@ -98,8 +98,8 @@ In the app:
 
 1. Sign in as `demo_audit`.
 2. Upload the `demo_uploads/` files to Client A / Audit.
-3. Open **Workflows** and click **Generate audit exception risk note**.
-4. Sign in as `demo_partner` to review and approve the draft.
+3. Open **System Audit AI** and click **Generate cited draft** on the **Audit exception risk note** card.
+4. In **My Drafts**, click **Submit to partner**. Sign in as `demo_partner`, open **Approvals**, click **Start review**, then **Approve report**. Download it from **Approved Reports**.
 
 ## 6. Limits to mention honestly
 

@@ -16,7 +16,9 @@ class Settings:
     ollama_embedding_model: str
     session_secret: str
     session_timeout_seconds: int
-    fingerprint_key: str
+    ollama_audit_model: str = ""
+    mfa_required: bool = True
+    fingerprint_key: str = ""
 
 
 def get_settings() -> Settings:
@@ -26,6 +28,10 @@ def get_settings() -> Settings:
     if ollama_url != "http://127.0.0.1:11434":
         raise ValueError("SAPS_OLLAMA_URL must point to the local Ollama service")
 
+    password_only_demo = (
+        os.getenv("SAPS_DEMO_MODE", "").strip().lower() == "true"
+        and os.getenv("MFA_REQUIRED", "").strip().lower() == "false"
+    )
     return Settings(
         database_url=os.getenv("SAPS_DATABASE_URL", "sqlite:///data/saps.db"),
         data_dir=Path(os.getenv("SAPS_DATA_DIR", "data")),
@@ -34,5 +40,7 @@ def get_settings() -> Settings:
         ollama_embedding_model=os.getenv("SAPS_OLLAMA_EMBED_MODEL", "nomic-embed-text"),
         session_secret=os.getenv("SAPS_SESSION_SECRET", ""),
         session_timeout_seconds=int(os.getenv("SAPS_SESSION_TIMEOUT_SECONDS", "1800")),
+        ollama_audit_model=os.getenv("SAPS_OLLAMA_AUDIT_MODEL", ""),
+        mfa_required=not password_only_demo,
         fingerprint_key=os.getenv("SAPS_FINGERPRINT_KEY", ""),
     )

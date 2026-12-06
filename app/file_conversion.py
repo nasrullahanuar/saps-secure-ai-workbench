@@ -1,8 +1,9 @@
-"""Convert uploaded Excel and PDF files to plain text before the privacy scan.
+"""Turn an upload into plain text before the privacy scan.
 
-Only the converted text is ever stored, after the same scan as any text upload; the original
-bytes are discarded. So anything hidden in the original (hidden sheets, rows or columns) is
-either converted, and therefore scanned, or not stored at all.
+Excel workbooks are converted here to CSV, so the audit rules can read a ledger saved in Excel.
+Every other type (PDF, Word, text) goes through `document_extraction.extract_text`.
+Only the converted text is ever stored; the original bytes are discarded. Every sheet,
+including hidden ones, is converted, so nothing hidden escapes the privacy scan.
 """
 
 import csv
@@ -10,10 +11,11 @@ from datetime import date, datetime
 import io
 import zipfile
 
+from app.document_extraction import SUPPORTED_SUFFIXES, ExtractionError, extract_text
+
 MAX_UNZIPPED_BYTES = 20 * 1024 * 1024  # an .xlsx is a zip; refuse "zip bombs" that expand hugely
-MAX_PDF_PAGES = 50
 TEXT_SUFFIXES = {".txt", ".csv", ".md"}
-ALLOWED_SUFFIXES = TEXT_SUFFIXES | {".xlsx", ".pdf"}
+ALLOWED_SUFFIXES = SUPPORTED_SUFFIXES
 
 
 class ConversionRejected(Exception):
@@ -72,36 +74,14 @@ def xlsx_to_text(raw: bytes) -> tuple[str, str]:
     return "\n".join(f"## Sheet: {title}\n{text}" for title, text in sheets), ".txt"
 
 
-def pdf_to_text(raw: bytes) -> str:
-    from pypdf import PdfReader  # imported here so text-only uploads never load it
-
-    try:
-        reader = PdfReader(io.BytesIO(raw))
-        if reader.is_encrypted:
-            raise ConversionRejected("pdf_encrypted", "Password-protected PDFs are refused.")
-        if len(reader.pages) > MAX_PDF_PAGES:
-            raise ConversionRejected("pdf_too_many_pages", f"PDFs over {MAX_PDF_PAGES} pages are refused.")
-        pages = [(page.extract_text() or "").strip() for page in reader.pages]
-    except ConversionRejected:
-        raise
-    except Exception:
-        raise ConversionRejected("invalid_pdf", "The PDF could not be read.")
-    text = "\n\n".join(page for page in pages if page)
-    if not text:
-        # A scanned PDF is only a picture; without OCR there is no text to scan or search.
-        raise ConversionRejected("pdf_no_text", "The PDF has no text layer (it may be a scan). OCR is not supported.")
-    return text
-
-
 def convert_upload(suffix: str, raw: bytes) -> tuple[str, str]:
     """Return (text, stored suffix) for an allowed upload, or raise ConversionRejected."""
-    if suffix in TEXT_SUFFIXES:
-        try:
-            return raw.decode("utf-8"), suffix
-        except UnicodeDecodeError:
-            raise ConversionRejected("invalid_text_encoding", "Upload must be UTF-8 text.")
+    if suffix not in ALLOWED_SUFFIXES:
+        raise ConversionRejected("unsupported_file_type", "Upload a synthetic PDF, DOCX, XLSX, CSV, TXT or Markdown file.")
     if suffix == ".xlsx":
         return xlsx_to_text(raw)
-    if suffix == ".pdf":
-        return pdf_to_text(raw), ".txt"
-    raise ConversionRejected("unsupported_file_type", "Upload a synthetic .txt, .csv, .md, .xlsx or .pdf file.")
+    try:
+        text = extract_text(raw, suffix)
+    except ExtractionError as exc:
+        raise ConversionRejected("document_extraction_failed", str(exc))
+    return text, suffix if suffix in TEXT_SUFFIXES else ".txt"

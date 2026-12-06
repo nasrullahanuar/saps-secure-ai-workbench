@@ -3,7 +3,7 @@
 PASS criteria:
 - An Excel purchase ledger gives exactly the same audit findings as the CSV version.
 - A fake secret and NRIC-pattern number hidden in a hidden sheet are redacted before storage.
-- Macro workbooks, "zip bomb" workbooks, scanned (image-only) PDFs and corrupt files are refused and logged.
+- Macro workbooks, "zip bomb" workbooks, PDFs with no text and corrupt files are refused and logged.
 - A text PDF is stored as scanned text; the log records the source type and original-file hash, never content.
 """
 
@@ -101,7 +101,7 @@ def test_macro_workbook_is_refused_and_logged(lab, tmp_path):
     with zipfile.ZipFile(workbook, "a") as archive:
         archive.writestr("xl/vbaProject.bin", b"synthetic macro placeholder")
     response = upload("macro.xlsx", workbook.read_bytes())
-    assert response.status_code == 415 and "macros" in response.text
+    assert response.status_code == 422 and "macros" in response.text
     assert last_log() == ("ingestion_blocked", {"client_id": 1, "service_line": "audit", "reason": "xlsx_contains_macros"})
     assert stored_text() == ""
     record_pass("macro", "a workbook containing a macro project is refused, logged and nothing is stored")
@@ -136,13 +136,13 @@ def test_text_pdf_is_stored_as_scanned_text_with_source_hash(lab, tmp_path):
 def test_scanned_and_corrupt_files_are_refused(lab, tmp_path):
     upload, stored_text, last_log, _ = lab
     image_only = make_text_pdf([], tmp_path / "scan.pdf").read_bytes()
-    cases = [("scan.pdf", image_only, "pdf_no_text"),
-             ("broken.pdf", b"%PDF-1.4 not really a pdf", "invalid_pdf"),
-             ("broken.xlsx", b"not a zip file", "invalid_xlsx"),
-             ("tool.exe", b"MZ synthetic", "unsupported_file_type")]
-    for name, data, reason in cases:
+    cases = [("scan.pdf", image_only, "document_extraction_failed", 422),
+             ("broken.pdf", b"%PDF-1.4 not really a pdf", "document_extraction_failed", 422),
+             ("broken.xlsx", b"not a zip file", "invalid_xlsx", 422),
+             ("tool.exe", b"MZ synthetic", "unsupported_file_type", 415)]
+    for name, data, reason, status in cases:
         response = upload(name, data)
-        assert response.status_code == 415, name
+        assert response.status_code == status, name
         assert last_log()[1]["reason"] == reason
     assert stored_text() == ""
-    record_pass("refused", "scanned (image-only) PDFs, corrupt PDF/Excel files and other file types are refused and logged")
+    record_pass("refused", "PDFs with no text, corrupt PDF/Excel files and other file types are refused and logged")

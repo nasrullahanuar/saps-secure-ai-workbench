@@ -126,7 +126,7 @@ def test_audit_workflow_draft_includes_cited_three_way_findings(tmp_path):
             session.add(Document(
                 id=document_id, client_id=client.id, service_line="audit", filename=path.name,
                 classification="internal", storage_path=f"documents/1/audit/{path.name}",
-                content_hash=f"synthetic-hash-{document_id}",
+                content_hash=f"synthetic-hash-{document_id}", ingestion_status="accepted",
             ))
     app = create_app(db_url, session_secret=secrets.token_urlsafe(48), data_dir=tmp_path,
                      ollama_client=StubOllama(), vector_store=StubVectors())
