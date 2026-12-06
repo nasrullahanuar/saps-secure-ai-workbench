@@ -14,7 +14,7 @@ The app is a teaching prototype, not a production audit, accounting, company-sec
 
 - **Web app:** FastAPI routes with Jinja2 templates, local CSS/JavaScript, and locally vendored HTMX. The server binds to `127.0.0.1:8000`.
 - **Authentication:** SQLite and SQLAlchemy store users and assignments. Login uses Argon2 password hashes, TOTP MFA, and an idle session timeout.
-- **Ingestion:** UTF-8 `.txt`, `.csv`, and `.md` uploads are scanned server-side. Sensitive-looking values are redacted before document storage; only finding categories and metadata are logged.
+- **Ingestion:** UTF-8 `.txt`, `.csv` and `.md` uploads, and `.xlsx` and text-based `.pdf` uploads converted to text on the server, are scanned server-side. Sensitive-looking values are redacted before document storage; only finding categories and metadata are logged.
 - **Retrieval and AI:** Chroma persists separately under `data/vectors/<client_id>/<service_line>/`. Queries also apply client and service metadata filters. Ollama is restricted to exactly `http://127.0.0.1:11434`; the app's socket guard blocks non-loopback egress attempts.
 - **Drafts:** Audit, accounting, company-secretarial, and search outputs require source-chunk citations before being saved as Drafts. A different user with the same active engagement must review and approve. Only Approved drafts can be exported.
 - **Operations:** Audit events are append-only and hash-chained. Fernet backup/restore scripts verify archive hashes and the audit chain. Per-client deletion removes document files, vectors, drafts, citations, and approvals, then retains a client tombstone and deletion log event.
@@ -63,6 +63,8 @@ ollama pull nomic-embed-text
 ```
 
 `.env` is gitignored. The setup command generates a session secret and Fernet backup key locally without printing either. Keep the backup key safe and separate from backup files. The seed command prints each newly created demo password, TOTP secret, and authenticator URI once. Store the generated login setup locally; rerunning the seed skips existing accounts and does not reveal their credentials.
+
+To rotate and print fresh credentials for all five existing demo accounts without deleting demo documents or assignments, run `python -m scripts.seed_demo_users --reset-credentials`. This replaces every demo password and authenticator setup, prints the new values only to the terminal, and appends metadata-only credential-reset events to the audit log. Any previous demo passwords and TOTP enrollments stop working.
 
 ## Run and verify
 
@@ -118,7 +120,7 @@ The broad `demo_partner` assignment exists only so one teaching account can revi
 ## Browser workflows
 
 - **Dashboard:** assignment-scoped engagements, documents, counts, and activity.
-- **Upload:** select an assigned client/service line and upload a synthetic text, CSV, or Markdown file up to 1 MiB. Findings show categories and whether values were redacted; raw matches are not shown.
+- **Upload:** select an assigned client/service line and upload a synthetic text, CSV, Markdown, Excel (`.xlsx`) or text-based PDF file up to 1 MiB. Findings show categories and whether values were redacted; raw matches are not shown.
 - **Search / Chat:** query an assigned engagement. Retrieved source chunks are expandable citations. Outputs that do not cite authorized chunks are not saved or displayed as AI answers.
 - **Workflows:** generate an audit risk note, invoice extraction and proposed journal classification, or company-secretarial resolution/checklist. No journal entry is posted. Each factual claim line must cite retrieved material.
 - **Drafts and Approvals:** status sequence is Draft → Reviewed → Approved. The preparer cannot review or approve their own draft; the second user must be assigned to the same client/service line. Only Approved drafts can be exported.
@@ -137,6 +139,64 @@ Fixtures useful for the browser demo are created by `python -m scripts.generate_
 - `data/documents/client_B/accounting/fake_secret.txt` (synthetic credential value for redaction demonstration)
 
 For a ready-to-upload audit walkthrough file with weekend, round-amount, and duplicate examples, use [`demo_uploads/demo_audit_walkthrough.csv`](demo_uploads/demo_audit_walkthrough.csv). It is synthetic and contains no sensitive values.
+
+### Purchase (procure-to-pay) audit checks
+
+When an audit CSV has `supplier`, `invoice_date` and `amount_myr` columns, the audit workflow also runs purchase control rules from [`app/purchase_checks.py`](app/purchase_checks.py):
+
+- **Split purchase:** two or more invoices from one supplier on one day, each below the approval limit, that together reach it.
+- **Duplicate supplier invoice:** the same supplier invoice number recorded twice (possible double payment).
+- **Missing purchase order** or a **purchase order dated after the invoice**.
+- **Missing approver**, or the **requester approved their own purchase** (segregation of duties).
+
+The approval limit is an assumed demo value of MYR 10,000 (`APPROVAL_LIMIT_MYR`). A real engagement would take it from the client's delegation-of-authority policy. Optional columns (`supplier_invoice_no`, `po_number`, `po_date`, `requested_by`, `approved_by`) enable their checks only when present. Upload [`demo_uploads/demo_purchase_audit.csv`](demo_uploads/demo_purchase_audit.csv) to an Audit engagement to see every rule fire. Tests: `python -m pytest tests/test_purchase_checks.py -s`.
+
+### Three-way match (PO vs goods received vs invoice)
+
+[`app/three_way_match.py`](app/three_way_match.py) matches three separate CSV files in the same Audit engagement on `po_number` + `item_code`. Each file type is recognised by its quantity column: `qty_ordered` (purchase orders), `qty_received` (goods received notes) and `qty_invoiced` (supplier invoices). It flags:
+
+- **Over-delivery:** total received is more than ordered.
+- **Over-billing:** total invoiced is more than received.
+- **Price difference:** invoice unit price differs from the PO price by more than 1% (`PRICE_TOLERANCE_PERCENT`).
+- **No goods received note** for an invoiced line, or **no purchase order** for an invoice or receipt.
+
+The match runs only when all three file types are uploaded; otherwise every line would look unmatched. Upload [`demo_match_1_purchase_orders.csv`](demo_uploads/demo_match_1_purchase_orders.csv), [`demo_match_2_goods_received.csv`](demo_uploads/demo_match_2_goods_received.csv) and [`demo_match_3_supplier_invoices.csv`](demo_uploads/demo_match_3_supplier_invoices.csv) to one Audit engagement, then run the audit workflow. Tests: `python -m pytest tests/test_three_way_match.py -s`.
+
+### Supplier master checks
+
+[`app/supplier_checks.py`](app/supplier_checks.py) checks a supplier master CSV (recognised by a `supplier_code` column) and, if uploaded, compares it with an employee master CSV (recognised by `employee_id`). It flags:
+
+- **No SSM registration number** recorded.
+- **Duplicate supplier records:** same name (ignoring punctuation such as "Sdn. Bhd."), same SSM number, or same bank account as an earlier supplier.
+- **Supplier set-up not approved**, or created and approved by the same user.
+- **Staff as suppliers:** supplier bank account or address matches an employee's (possible fictitious supplier or conflict of interest).
+
+Bank account numbers are still removed at upload. With `SAPS_FINGERPRINT_KEY` set in `.env`, each numeric identifier (bank account or MyKad pattern) is replaced by a keyed fingerprint such as `[REDACTED-NUM-kfjeplacmbgdhoan]` (HMAC-SHA256 with the secret key). Equal numbers give equal tokens, so accounts can be compared without storing them. Without the key, values stay plain `[REDACTED]` and the bank comparison does not run. `python -m scripts.setup_env` (also run by `start.ps1`) adds the key to an existing `.env` without changing other values. Upload [`demo_supplier_master.csv`](demo_uploads/demo_supplier_master.csv) and [`demo_employee_master.csv`](demo_uploads/demo_employee_master.csv) to one Audit engagement, then run the audit workflow. Tests: `python -m pytest tests/test_supplier_checks.py -s`.
+
+### General-ledger completeness, materiality, state weekends and holidays
+
+Engagement settings are uploaded as CSV files, so they pass the same upload controls and the draft cites them. Each setting that was applied is listed first in the draft; an unreadable setting is reported, not ignored.
+
+- **Parameters file** (`parameter,value` header): `materiality_myr` and `client_state` (a Malaysian state or federal territory). See [`demo_audit_parameters.csv`](demo_uploads/demo_audit_parameters.csv).
+- **Holiday calendar** (`holiday_date` column, optional `state` column; blank means national). See [`demo_public_holidays_2026.csv`](demo_uploads/demo_public_holidays_2026.csv). It lists only fixed-date national holidays. For real use, load the official gazetted calendar, which includes the lunar-calendar and state holidays that change every year.
+
+With these settings, [`app/ledger_checks.py`](app/ledger_checks.py) and [`app/gl_checks.py`](app/gl_checks.py):
+
+- flag round amounts only at or above the clearly-trivial threshold (5% of materiality), and flag entries **at or above materiality**;
+- apply the **client state's weekend**: Kedah, Kelantan and Terengganu use Friday–Saturday; Johor used Friday–Saturday from 2014 to 2024 and Saturday–Sunday from 2025;
+- flag postings on **public holidays** in the calendar;
+- for a double-entry ledger (`journal_no`, `debit_myr`, `credit_myr`), flag **out-of-balance journals**, **gaps in the journal number sequence**, and lines with both or neither of a debit and a credit.
+
+Without settings files, the original fixed rules apply. Upload [`demo_gl_journal.csv`](demo_uploads/demo_gl_journal.csv) with the two settings files to one Audit engagement, then run the audit workflow. Tests: `python -m pytest tests/test_gl_checks.py -s`.
+
+### Excel and PDF uploads
+
+[`app/file_conversion.py`](app/file_conversion.py) converts `.xlsx` and `.pdf` uploads to plain text before the normal privacy scan. Only the scanned text is stored; the original bytes are discarded, and the audit log records the source type and the original file's SHA-256 hash (no content).
+
+- **Excel:** a one-sheet workbook becomes CSV, so all audit rules run on it. A workbook with several sheets becomes text with a `## Sheet:` section per sheet (searchable, but audit rules need one sheet per file). Every sheet, including hidden sheets, rows and columns, is converted, so nothing hidden escapes the scan. Formulas are read as their last calculated values. Workbooks containing macros, or expanding to more than 20 MiB when unzipped, are refused.
+- **PDF:** the text layer is extracted and stored as `.txt`. Password-protected PDFs, PDFs over 50 pages, and scanned (image-only) PDFs are refused; there is no OCR.
+
+`python -m scripts.make_demo_office_files` builds [`demo_purchase_audit.xlsx`](demo_uploads/demo_purchase_audit.xlsx) (gives the same findings as the CSV) and [`demo_supplier_invoice.pdf`](demo_uploads/demo_supplier_invoice.pdf) from synthetic data. Tests: `python -m pytest tests/test_file_conversion.py -s`.
 
 Use **Upload** to add each fixture to the matching assigned engagement before running its workflow. See [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for a timed presentation script.
 
