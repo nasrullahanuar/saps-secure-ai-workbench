@@ -16,6 +16,7 @@ class Settings:
     ollama_embedding_model: str
     session_secret: str
     session_timeout_seconds: int
+    fingerprint_key: str
 
 
 def get_settings() -> Settings:
@@ -33,4 +34,5 @@ def get_settings() -> Settings:
         ollama_embedding_model=os.getenv("SAPS_OLLAMA_EMBED_MODEL", "nomic-embed-text"),
         session_secret=os.getenv("SAPS_SESSION_SECRET", ""),
         session_timeout_seconds=int(os.getenv("SAPS_SESSION_TIMEOUT_SECONDS", "1800")),
+        fingerprint_key=os.getenv("SAPS_FINGERPRINT_KEY", ""),
     )

@@ -21,6 +21,9 @@ dependencies = [
   "cryptography>=50,<51",
   "python-dotenv>=1.0,<2.0",
   "Faker>=25,<40",
+  "openpyxl>=3.1,<4.0",
+  "pypdf>=6.0,<7.0",
+  "defusedxml>=0.7,<1.0",
 ]
 
 [project.optional-dependencies]

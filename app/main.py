@@ -26,6 +26,7 @@ from app.auth import UNKNOWN_USER_HASH, hash_password, matching_totp_step, verif
 from app.audit_chain import verify_audit_chain
 from app.config import get_settings
 from app.database import initialize_database
+from app.file_conversion import ALLOWED_SUFFIXES, ConversionRejected, convert_upload
 from app.models import (
     Approval, AuditLog, Client, Document, Draft, DraftCitation, Engagement,
     IndependenceReview, User,
@@ -52,8 +53,14 @@ def create_app(
     data_dir: Path | str | None = None,
     ollama_client=None,
     vector_store=None,
+    fingerprint_key: str | None = None,
 ) -> FastAPI:
     settings = get_settings()
+    # Key for numeric-identifier fingerprints at upload. Without it, such numbers are plain [REDACTED].
+    configured_fingerprint = fingerprint_key if fingerprint_key is not None else settings.fingerprint_key
+    if configured_fingerprint == "generate-a-fingerprint-key-before-use":
+        configured_fingerprint = ""
+    bank_key = configured_fingerprint.encode("utf-8") or None
     timeout = session_timeout_seconds or settings.session_timeout_seconds
     # Random fallback is process-local; configure .env for stable sessions across restarts.
     configured_secret = session_secret or settings.session_secret
@@ -366,11 +373,11 @@ def create_app(
             session.commit()
 
         suffix = Path(file.filename or "").suffix.lower()
-        if suffix not in {".txt", ".csv", ".md"}:
+        if suffix not in ALLOWED_SUFFIXES:
             log_rejection("unsupported_file_type")
             return templates.TemplateResponse(
                 request, "upload.html", {"user": user, "choices": [], "result": None,
-                                          "error": "Upload only a synthetic .txt, .csv, or .md file."},
+                                          "error": "Upload only a synthetic .txt, .csv, .md, .xlsx or .pdf file."},
                 status_code=415,
             )
         raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
@@ -381,17 +388,18 @@ def create_app(
                                           "error": "File exceeds the 1 MiB upload limit."},
                 status_code=413,
             )
+        # Excel and PDF become plain text here, so the same privacy scan sees everything that is stored.
         try:
-            raw_text = raw_bytes.decode("utf-8")
-        except UnicodeDecodeError:
-            log_rejection("invalid_text_encoding")
+            raw_text, suffix = convert_upload(suffix, raw_bytes)
+        except ConversionRejected as rejected:
+            log_rejection(rejected.reason)
             return templates.TemplateResponse(
-                request, "upload.html", {"user": user, "choices": [], "result": None,
-                                          "error": "Upload must be UTF-8 text."},
+                request, "upload.html", {"user": user, "choices": [], "result": None, "error": rejected.message},
                 status_code=415,
             )
+        converted_from = Path(file.filename or "").suffix.lower()
 
-        scan = scan_text(raw_text)
+        scan = scan_text(raw_text, fingerprint_key=bank_key)
         document_id = uuid4().hex
         stored_name = f"document_{document_id}{suffix}"
         relative_path = Path("documents") / str(client_id) / service_line / stored_name
@@ -422,6 +430,9 @@ def create_app(
                 "classification": scan.classification,
                 "finding_count": scan.finding_count,
                 "categories": scan.categories,
+                # The original bytes are discarded; their hash records exactly which file was received.
+                "source_type": converted_from,
+                "source_sha256": hashlib.sha256(raw_bytes).hexdigest(),
             }, sort_keys=True),
         ))
         try:

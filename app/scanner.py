@@ -1,6 +1,8 @@
 """Small text scanner used before synthetic documents enter persistent storage."""
 
 from dataclasses import dataclass
+import hashlib
+import hmac
 import re
 
 
@@ -84,8 +86,31 @@ _PATTERNS: tuple[tuple[str, re.Pattern[str], int], ...] = (
 )
 
 
-def scan_text(text: str) -> ScanResult:
-    """Find sensitive-looking spans and redact them without returning their values."""
+NUMBER_TOKEN = re.compile(r"\[REDACTED-NUM-([a-p]{16})\]")
+# Purely numeric identifiers. A 12-digit bank account and a MyKad number look identical,
+# so both categories are fingerprinted the same way.
+_NUMERIC_CATEGORIES = {"bank_account", "mykad"}
+
+
+def number_fingerprint(value: str, key: bytes) -> str:
+    """Keyed fingerprint of a numeric identifier: equal numbers give equal tokens.
+
+    HMAC with a secret key, because these numbers are too short for a plain hash to be safe
+    (anyone could hash every possible number). Letters a-p only, so the token itself can never
+    look like a number to the scanner when the stored text is scanned again.
+    """
+    digits = re.sub(r"\D", "", value)
+    digest = hmac.new(key, digits.encode("ascii"), hashlib.sha256).hexdigest()[:16]
+    return "[REDACTED-NUM-" + digest.translate(str.maketrans("0123456789abcdef", "abcdefghijklmnop")) + "]"
+
+
+def scan_text(text: str, fingerprint_key: bytes | None = None) -> ScanResult:
+    """Find sensitive-looking spans and redact them without returning their values.
+
+    With a fingerprint_key, a span that is only a numeric identifier (bank account or
+    MyKad pattern) becomes a keyed fingerprint token instead of [REDACTED], so audit
+    checks can tell whether two documents hold the same number without storing it.
+    """
     findings: list[Finding] = []
     spans: list[tuple[int, int]] = []
     seen: set[tuple[str, int, int]] = set()
@@ -108,5 +133,9 @@ def scan_text(text: str) -> ScanResult:
 
     redacted = text
     for start, end in reversed(merged):
-        redacted = redacted[:start] + "[REDACTED]" + redacted[end:]
+        replacement = "[REDACTED]"
+        inside = [finding.category for finding in findings if finding.start < end and start < finding.end]
+        if fingerprint_key and set(inside) <= _NUMERIC_CATEGORIES:
+            replacement = number_fingerprint(text[start:end], fingerprint_key)
+        redacted = redacted[:start] + replacement + redacted[end:]
     return ScanResult(redacted_text=redacted, findings=tuple(findings))

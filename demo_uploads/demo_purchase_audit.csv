@@ -1,0 +1,11 @@
+transaction_id,invoice_date,supplier,supplier_invoice_no,po_number,po_date,amount_myr,requested_by,approved_by
+P-001,2026-10-05,Example Stationery Sdn Bhd (SYNTHETIC),ES-INV-101,PO-2026-001,2026-10-01,1250.40,staff.alpha,manager.beta
+P-002,2026-10-06,Sample Logistics Sdn Bhd (SYNTHETIC),SL-INV-220,PO-2026-002,2026-10-02,4800.00,staff.alpha,manager.beta
+P-003,2026-10-06,Sample Logistics Sdn Bhd (SYNTHETIC),SL-INV-221,PO-2026-003,2026-10-02,4750.00,staff.alpha,manager.beta
+P-004,2026-10-06,Sample Logistics Sdn Bhd (SYNTHETIC),SL-INV-222,PO-2026-004,2026-10-02,3900.00,staff.alpha,manager.beta
+P-005,2026-10-07,Demo IT Supplies Sdn Bhd (SYNTHETIC),DI-INV-330,PO-2026-005,2026-10-03,2375.90,staff.gamma,staff.gamma
+P-006,2026-10-08,Test Catering Sdn Bhd (SYNTHETIC),TC-INV-410,,,890.25,staff.gamma,
+P-007,2026-10-09,Example Stationery Sdn Bhd (SYNTHETIC),ES-INV-115,PO-2026-007,2026-10-14,2140.60,staff.alpha,manager.beta
+P-008,2026-10-13,Example Stationery Sdn Bhd (SYNTHETIC),ES-INV-101,PO-2026-008,2026-10-12,1250.40,staff.delta,manager.beta
+P-009,2026-10-10,Demo IT Supplies Sdn Bhd (SYNTHETIC),DI-INV-341,PO-2026-009,2026-10-08,6000.00,staff.alpha,manager.beta
+P-010,2026-10-15,Sample Logistics Sdn Bhd (SYNTHETIC),SL-INV-230,PO-2026-010,2026-10-12,12480.75,staff.alpha,manager.beta
