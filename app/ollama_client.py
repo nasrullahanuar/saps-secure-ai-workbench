@@ -45,7 +45,8 @@ class LocalOllamaClient:
         self.chat_model = settings.ollama_model
         self.embedding_model = settings.ollama_embedding_model
         self.audit_model = settings.ollama_audit_model or self.chat_model
-        self.client = ollama.Client(host=settings.ollama_url, timeout=120, trust_env=False)
+        # A 3B model on a CPU-only laptop can need over 2 minutes for a multi-file audit draft.
+        self.client = ollama.Client(host=settings.ollama_url, timeout=300, trust_env=False)
         self.report_client = ollama.Client(host=settings.ollama_url, timeout=180, trust_env=False)
         self.audit_client = ollama.Client(host=settings.ollama_url, timeout=300, trust_env=False)
 
