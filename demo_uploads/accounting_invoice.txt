@@ -1,0 +1,5 @@
+SYNTHETIC TRAINING WORKPAPER
+Supplier: Example Stationery Supplies. Invoice: TRAIN-SAMPLE. Date: 2026-10-05.
+Office stationery purchased on credit. Invoice total MYR 120.00. Tax MYR 0.00.
+Journal proposal debit: Office Supplies Expense MYR 120.00
+Journal proposal credit: Accounts Payable MYR 120.00

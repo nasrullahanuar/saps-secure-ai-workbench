@@ -16,7 +16,7 @@
 | Sign in as | Upload to the assigned engagement | Prepare |
 |---|---|---|
 | `demo_audit` | [Audit walkthrough CSV](demo_uploads/demo_audit_walkthrough.csv) | In **System Audit AI**, open the working paper and generate audit procedures. |
-| `demo_accounting` | Generated synthetic invoice and optional synthetic reconciliation CSVs using the [README columns](README.md#example-uploads) | Generate the cited invoice analysis. Keep the draft for the review walkthrough. The structured checks can run during class. |
+| `demo_accounting` | [Invoice workpaper](demo_uploads/accounting_invoice.txt), [invoice CSV](demo_uploads/accounting_invoices.csv), and [ledger CSV](demo_uploads/accounting_ledger.csv) | Generate the cited invoice analysis. Keep the draft for the review walkthrough. The structured checks can run during class. |
 | `demo_cosec` | `data/documents/client_C/cosec/synthetic_minutes.txt` | In **CoSec AI**, select the uploaded corporate document and generate a report. |
 
 Run `python -m scripts.generate_synthetic_data` if the sample minutes are missing. Before the presentation, note the URL of an uploaded audit working paper and the ID of the Accounting draft you will submit. Use separate browser profiles if you want to keep multiple accounts signed in during the walkthrough. Each account's actions are described in the [permission matrix](README.md#permission-matrix).
@@ -55,7 +55,7 @@ The tests use synthetic fixtures and disposable databases. In PowerShell, set `$
 
 ## Dedicated CoSec walkthrough
 
-1. Sign in as `demo_cosec` and upload `data/documents/client_C/cosec/synthetic_minutes.txt` to Client C / CoSec. Show the detected **Board meeting minutes** type and open the extracted document.
+1. Sign in as `demo_cosec` and upload [CoSec board minutes](demo_uploads/cosec_board_minutes.txt) to Client C / CoSec. Show the detected **Board meeting minutes** type and open the extracted document.
 2. Open **CoSec AI**, select the minutes, and generate a report. Show the fictional company name, meeting date, proposed director appointment, signature placeholders, and the documented consent gap. Point out that the gap concerns the supplied evidence.
 3. In **Corporate Documents**, select **Extract dates** for the minutes. Create a task from the documented follow-up date, 3 December 2026. The displayed task status depends on the date you present. Use **Record completion** to attach evidence and enter a completion date.
 4. In **My Drafts**, submit the report. Sign in as `demo_partner` and open **Approvals**, then **Company Secretarial Reports**. Start review and reject with a comment asking the preparer to clarify the consent evidence. Switch back to CoSec, open **Approval Status**, revise the rejected report and resubmit it. Show the stored original version and comment.
