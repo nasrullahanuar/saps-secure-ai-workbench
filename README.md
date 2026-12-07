@@ -253,6 +253,7 @@ Without settings files, the original fixed rules apply. Upload [`demo_gl_journal
 `python -m scripts.make_demo_office_files` builds [`demo_purchase_audit.xlsx`](demo_uploads/demo_purchase_audit.xlsx) (gives the same findings as the CSV) and [`demo_supplier_invoice.pdf`](demo_uploads/demo_supplier_invoice.pdf) from synthetic data. Tests: `python -m pytest tests/test_file_conversion.py -s`.
 
 Use **Upload** to add each fixture to the matching assigned engagement before running its workflow. See [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for a timed presentation script.
+
 ### CoSec database upgrade
 
 Apply the additive migration to an existing database after backing it up.

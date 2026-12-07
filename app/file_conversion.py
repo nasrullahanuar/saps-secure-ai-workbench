@@ -79,9 +79,13 @@ def convert_upload(suffix: str, raw: bytes) -> tuple[str, str]:
     if suffix not in ALLOWED_SUFFIXES:
         raise ConversionRejected("unsupported_file_type", "Upload a synthetic PDF, DOCX, XLSX, CSV, TXT or Markdown file.")
     if suffix == ".xlsx":
-        return xlsx_to_text(raw)
-    try:
-        text = extract_text(raw, suffix)
-    except ExtractionError as exc:
-        raise ConversionRejected("document_extraction_failed", str(exc))
-    return text, suffix if suffix in TEXT_SUFFIXES else ".txt"
+        text, stored_suffix = xlsx_to_text(raw)
+    else:
+        try:
+            text = extract_text(raw, suffix)
+        except ExtractionError as exc:
+            raise ConversionRejected("document_extraction_failed", str(exc))
+        stored_suffix = suffix if suffix in TEXT_SUFFIXES else ".txt"
+    # Windows files end lines with \r\n. Store plain \n, or saving on Windows doubles each line break
+    # and the line numbers quoted in audit findings no longer match the original file.
+    return text.replace("\r\n", "\n").replace("\r", "\n"), stored_suffix

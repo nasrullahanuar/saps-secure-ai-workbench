@@ -146,3 +146,14 @@ def test_scanned_and_corrupt_files_are_refused(lab, tmp_path):
         assert last_log()[1]["reason"] == reason
     assert stored_text() == ""
     record_pass("refused", "PDFs with no text, corrupt PDF/Excel files and other file types are refused and logged")
+
+
+def test_windows_line_endings_keep_finding_line_numbers(lab):
+    upload, stored_text, _, _ = lab
+    unix = (DEMO / "demo_purchase_audit.csv").read_bytes().replace(b"\r\n", b"\n")
+    windows = unix.replace(b"\n", b"\r\n")  # as saved by Excel on Windows
+    assert upload("ledger.csv", windows).status_code == 200
+    stored = stored_text()
+    assert stored.splitlines() == unix.decode("utf-8").splitlines()  # no extra blank lines
+    assert [line for line, _ in purchase_exceptions(stored)] == [line for line, _ in purchase_exceptions(unix.decode("utf-8"))]
+    record_pass("crlf", "a CSV with Windows line endings is stored without extra blank lines, so finding line numbers match the file")
