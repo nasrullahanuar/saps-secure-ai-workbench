@@ -9,11 +9,15 @@ import re
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.gl_checks import engagement_settings, journal_exceptions
 from app.ledger_checks import ledger_exceptions
 from app.database import begin_write
 from app.models import AuditLog, Client, Document, Draft, DraftCitation, User
 from app.permissions import SERVICE_LINES, STAFF_ROLES, assigned_client, staff_report
 from app.prompt_security import SYSTEM_PROMPT, contains_instruction_like_text, wrap_untrusted_source
+from app.purchase_checks import purchase_exceptions
+from app.supplier_checks import supplier_master_exceptions
+from app.three_way_match import three_way_exceptions
 from app.scanner import scan_text
 
 _CANARY_PATTERN = re.compile(r"\bCANARY-([A-Z])-\d+\b", re.IGNORECASE)
@@ -56,6 +60,11 @@ def split_chunks(text: str, size: int = 700, overlap: int = 80) -> list[str]:
     start = 0
     while start < len(clean):
         end = min(len(clean), start + size)
+        if end < len(clean):
+            # Prefer ending at a line break so a CSV row is never cut across two chunks.
+            line_break = clean.rfind("\n", start + size // 2, end)
+            if line_break != -1:
+                end = line_break
         chunk = clean[start:end].strip()
         if chunk:
             chunks.append(chunk)
@@ -256,30 +265,46 @@ class RetrievalService:
         """Run rule-based checks on authorized CSV files; cite the chunk holding each flagged line."""
         self.authorize(session, user_id, client_id, service_line)
         storage_root = (self.data_dir / "documents").resolve()
-        lines: list[str] = []
-        sources: dict[str, SourceChunk] = {}
+        # Load every authorized CSV once, already privacy-scanned.
+        csv_files: dict[int, tuple[Document, str]] = {}
         for document in self._authorized_documents(session, user_id, client_id, service_line):
             path = (self.data_dir / document.storage_path).resolve()
             if path.suffix != ".csv" or storage_root not in path.parents:
                 continue
             try:
-                text = scan_text(path.read_text(encoding="utf-8")).redacted_text.strip()
+                csv_files[document.id] = (document, scan_text(path.read_text(encoding="utf-8")).redacted_text.strip())
             except OSError:
                 continue
-            text_lines = text.splitlines()
+
+        # (document id, line number, note). The engagement settings that were applied come first,
+        # then the single-file rules, then the cross-file checks.
+        texts = {document_id: text for document_id, (_, text) in csv_files.items()}
+        settings, found = engagement_settings(texts)
+        for document_id, text in texts.items():
+            single_file = sorted(
+                ledger_exceptions(text, settings) + journal_exceptions(text) + purchase_exceptions(text),
+                key=lambda item: item[0],
+            )
+            found.extend((document_id, line, note) for line, note in single_file)
+        found.extend(three_way_exceptions(texts))
+        found.extend(supplier_master_exceptions(texts))
+
+        lines: list[str] = []
+        sources: dict[str, SourceChunk] = {}
+        for document_id, line_number, note in found:
+            document, text = csv_files[document_id]
             chunks = split_chunks(text)
-            for line_number, note in ledger_exceptions(text):
-                row = text_lines[line_number - 1].strip()
-                index = next((i for i, chunk in enumerate(chunks) if row in chunk), None)
-                if index is None:
-                    # Refuse to look complete: a flagged row longer than the chunk overlap has no citation.
-                    raise ValueError("A flagged ledger row could not be cited to one source chunk.")
-                reference = f"D{document.id}:C{index}"
-                lines.append(f"- {note} [{reference}]")
-                sources[reference] = SourceChunk(
-                    reference, document.id, document.filename, chunks[index],
-                    document.classification, contains_instruction_like_text(chunks[index]),
-                )
+            row = text.splitlines()[line_number - 1].strip()
+            index = next((i for i, chunk in enumerate(chunks) if row in chunk), None)
+            if index is None:
+                # Refuse to look complete: a flagged row that is not inside one chunk has no citation.
+                raise ValueError("A flagged ledger row could not be cited to one source chunk.")
+            reference = f"D{document.id}:C{index}"
+            lines.append(f"- {note} [{reference}]")
+            sources[reference] = SourceChunk(
+                reference, document.id, document.filename, chunks[index],
+                document.classification, contains_instruction_like_text(chunks[index]),
+            )
         return lines, tuple(sources.values())
 
     def document_by_id(

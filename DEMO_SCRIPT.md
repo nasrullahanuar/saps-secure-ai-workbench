@@ -38,6 +38,20 @@ Run `python -m scripts.generate_synthetic_data` if the sample minutes are missin
 3. As the original Accounting preparer, open the rejected report and read the review comment. Edit the explanation, keep the existing source reference, select **Save revision**, then **Resubmit to partner**. Show both submitted versions in report history.
 4. As Partner, start review on version 2. Add approval comments if needed and select **Approve report**. Open **Approved Reports** and download it. Show that the export reflects version 2 and still labels the journal as unposted.
 
+### Purchase audit highlight (about 1 minute, optional)
+
+Prepare before class: as `demo_audit`, upload these synthetic files to Client A / Audit, then open **System Audit AI** and click **Generate cited draft** on the **Audit exception risk note** card.
+
+- `demo_uploads/demo_purchase_audit.xlsx` (Excel is converted to CSV, so the rules read it like a CSV)
+- `demo_uploads/demo_match_1_purchase_orders.csv`, `demo_match_2_goods_received.csv`, `demo_match_3_supplier_invoices.csv`
+
+In class, open the draft from **My Drafts** and point to two findings under **Rule-based checks (calculated)**:
+
+- **Split purchase:** three invoices from one supplier on one day total MYR 13,450, above the MYR 10,000 approval limit.
+- **Three-way match:** a laptop invoiced at MYR 3,450 against a PO price of MYR 3,200 (+7.81%).
+
+Each line cites its source chunk, such as `[D3:C0]`. These are rule-based leads; the auditor still investigates each one, and the draft follows the same submit, review and approve steps as above. See [PURCHASE_AUDIT_WALKTHROUGH.md](PURCHASE_AUDIT_WALKTHROUGH.md) for every check.
+
 ### Optional controls and evidence
 
 - **Redaction.** As Accounting Staff, upload the fictional credential sample at `data/documents/client_B/accounting/fake_secret.txt`. Show the finding category and the redacted document.

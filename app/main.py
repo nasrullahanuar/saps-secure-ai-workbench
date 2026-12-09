@@ -42,7 +42,7 @@ from app.cosec import (
 )
 from app.database import begin_write, initialize_database
 from app.department_reports import accounting_analysis, accounting_checks, compliance_report
-from app.document_extraction import ExtractionError, SUPPORTED_SUFFIXES, extract_text
+from app.file_conversion import ALLOWED_SUFFIXES, ConversionRejected, convert_upload
 from app.models import (
     Approval, AuditLog, Client, ComplianceTask, CorporateDocumentProfile, DeletionRequest, Document, Draft, DraftCitation, Engagement,
     IndependenceReview, ReportReviewVersion, ReportVersion, User,
@@ -77,10 +77,16 @@ def create_app(
     data_dir: Path | str | None = None,
     ollama_client=None,
     vector_store=None,
+    fingerprint_key: str | None = None,
 ) -> FastAPI:
     settings = get_settings()
     active_database_url = database_url or settings.database_url
     backup_root = Path("backups").resolve()
+    # Key for numeric-identifier fingerprints at upload. Without it, such numbers are plain [REDACTED].
+    configured_fingerprint = fingerprint_key if fingerprint_key is not None else settings.fingerprint_key
+    if configured_fingerprint == "generate-a-fingerprint-key-before-use":
+        configured_fingerprint = ""
+    bank_key = configured_fingerprint.encode("utf-8") or None
     timeout = session_timeout_seconds or settings.session_timeout_seconds
     # Random fallback is process-local; configure .env for stable sessions across restarts.
     configured_secret = session_secret or settings.session_secret
@@ -673,7 +679,7 @@ def create_app(
                                           "error": "Choose a document to upload."}, status_code=422,
             )
         suffix = Path(file.filename).suffix.lower()
-        if suffix not in SUPPORTED_SUFFIXES:
+        if suffix not in ALLOWED_SUFFIXES:
             log_rejection("unsupported_file_type")
             return templates.TemplateResponse(
                 request, "upload.html", {"user": user, "choices": choices, "result": None,
@@ -688,23 +694,24 @@ def create_app(
                                           "error": "File exceeds the 1 MiB upload limit."},
                 status_code=413,
             )
+        # Excel becomes CSV and PDF/Word become text here, so the same privacy scan sees everything stored.
         try:
-            raw_text = await run_in_threadpool(extract_text, raw_bytes, suffix)
-        except ExtractionError as exc:
-            log_rejection("document_extraction_failed")
+            raw_text, stored_suffix = await run_in_threadpool(convert_upload, suffix, raw_bytes)
+        except ConversionRejected as rejected:
+            log_rejection(rejected.reason)
             return templates.TemplateResponse(
                 request, "upload.html", {"user": user, "choices": choices, "result": None,
-                                          "error": str(exc)},
+                                          "error": rejected.message},
                 status_code=422,
             )
+        converted_from = suffix
 
         begin_write(session)
         if assigned_client(session, user, client_id, service_line) is None:
             audit_event(session, user.id, "upload_denied", {"client_id": client_id, "reason": "assignment"})
             raise HTTPException(status_code=403, detail="The workspace is no longer available.")
-        scan = scan_text(raw_text)
+        scan = scan_text(raw_text, fingerprint_key=bank_key)
         document_id = uuid4().hex
-        stored_suffix = suffix if suffix in {".txt", ".csv", ".md"} else ".txt"
         stored_name = f"document_{document_id}{stored_suffix}"
         relative_path = Path("documents") / str(client_id) / service_line / stored_name
         absolute_path = storage_root / relative_path
@@ -738,6 +745,9 @@ def create_app(
                     "classification": scan.classification,
                     "finding_count": scan.finding_count,
                     "categories": scan.categories,
+                    # The original bytes are discarded; their hash records exactly which file was received.
+                    "source_type": converted_from,
+                    "source_sha256": hashlib.sha256(raw_bytes).hexdigest(),
                 }, sort_keys=True),
             ))
             session.commit()

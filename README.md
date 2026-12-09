@@ -14,7 +14,7 @@ The app is a teaching prototype, not a production audit, accounting, company-sec
 
 - **Web app.** FastAPI, Jinja2, local CSS and JavaScript, and vendored HTMX. The lab server binds to loopback.
 - **Identity and access.** SQLite stores accounts and client/service assignments. Argon2 password verification, session expiry, account state, roles, and the relevant assignment guard protected actions. TOTP MFA is required by default. Account status changes, role changes, recovery, and database restore revoke affected sessions.
-- **Document handling.** Server-side extraction and scanning redact detected values before storage. Chroma separates indexes by client and service line and filters query results by scope.
+- **Document handling.** Server-side extraction and scanning redact detected values before storage. Excel uploads become CSV so the audit rules can read them. Chroma separates indexes by client and service line and filters query results by scope.
 - **Local AI.** The app uses Ollama at `http://127.0.0.1:11434` and applies a Python socket egress guard. Departmental workflows save cited reports for independent review.
 - **Operations.** Hash-chained audit logs, role-restricted encrypted backup and offline recovery, and separate partner authorization and IT execution for client deletion.
 
@@ -79,6 +79,8 @@ MFA_REQUIRED=false
 Restart the workbench after changing these settings. Password-only browser sign-in requires a loopback client and a loopback address such as `http://127.0.0.1:8000` or `http://localhost:8000`. Sign in with an existing username and password. The workbench shows **Local demo mode - MFA disabled** and opens the dashboard for that account's role. The audit log records successful and unsuccessful attempts with the authentication method.
 
 To require MFA again, set `MFA_REQUIRED=true` or disable `SAPS_DEMO_MODE`, then restart. Password-only sessions must sign in again. Existing TOTP setups and passwords are preserved. New demo accounts can sign in immediately with a username and password, and their optional authenticator setup is available at creation for future use. IT password recovery in demo mode preserves an existing TOTP setup.
+
+To rotate and print fresh credentials for all five existing demo accounts without deleting demo documents or assignments, run `python -m scripts.seed_demo_users --reset-credentials`. This replaces every demo password and authenticator setup, prints the new values only to the terminal, and appends metadata-only credential-reset events to the audit log. Any previous demo passwords and TOTP enrollments stop working.
 
 ## Run and verify
 
@@ -189,6 +191,68 @@ Open **CoSec AI** using an active CoSec staff account. The dashboard shows the s
 | View and download approved CoSec reports | Assigned CoSec engagements | Assigned CoSec engagements | Denied |
 
 Document detection and date extraction rely on visible redacted text. Selected documents may omit supporting evidence. A staff-verified source comparison checks mentions of the supplied evidence phrase and does not determine statutory compliance. The CoSec report and calendar never calculate statutory deadlines from rules.
+
+### Purchase (procure-to-pay) audit checks
+
+"Run the audit workflow" below means: sign in as an Audit user, open **System Audit AI** (`/ai/audit`), and click **Generate cited draft** on the **Audit exception risk note** card. The rule-based findings appear first in the draft, above the model's notes. See [PURCHASE_AUDIT_WALKTHROUGH.md](PURCHASE_AUDIT_WALKTHROUGH.md) for a guided tour.
+
+When an audit CSV has `supplier`, `invoice_date` and `amount_myr` columns, the audit workflow also runs purchase control rules from [`app/purchase_checks.py`](app/purchase_checks.py):
+
+- **Split purchase:** two or more invoices from one supplier on one day, each below the approval limit, that together reach it.
+- **Duplicate supplier invoice:** the same supplier invoice number recorded twice (possible double payment).
+- **Missing purchase order** or a **purchase order dated after the invoice**.
+- **Missing approver**, or the **requester approved their own purchase** (segregation of duties).
+
+The approval limit is an assumed demo value of MYR 10,000 (`APPROVAL_LIMIT_MYR`). A real engagement would take it from the client's delegation-of-authority policy. Optional columns (`supplier_invoice_no`, `po_number`, `po_date`, `requested_by`, `approved_by`) enable their checks only when present. Upload [`demo_uploads/demo_purchase_audit.csv`](demo_uploads/demo_purchase_audit.csv) to an Audit engagement to see every rule fire. Tests: `python -m pytest tests/test_purchase_checks.py -s`.
+
+### Three-way match (PO vs goods received vs invoice)
+
+[`app/three_way_match.py`](app/three_way_match.py) matches three separate CSV files in the same Audit engagement on `po_number` + `item_code`. Each file type is recognised by its quantity column: `qty_ordered` (purchase orders), `qty_received` (goods received notes) and `qty_invoiced` (supplier invoices). It flags:
+
+- **Over-delivery:** total received is more than ordered.
+- **Over-billing:** total invoiced is more than received.
+- **Price difference:** invoice unit price differs from the PO price by more than 1% (`PRICE_TOLERANCE_PERCENT`).
+- **No goods received note** for an invoiced line, or **no purchase order** for an invoice or receipt.
+
+The match runs only when all three file types are uploaded; otherwise every line would look unmatched. Upload [`demo_match_1_purchase_orders.csv`](demo_uploads/demo_match_1_purchase_orders.csv), [`demo_match_2_goods_received.csv`](demo_uploads/demo_match_2_goods_received.csv) and [`demo_match_3_supplier_invoices.csv`](demo_uploads/demo_match_3_supplier_invoices.csv) to one Audit engagement, then run the audit workflow. Tests: `python -m pytest tests/test_three_way_match.py -s`.
+
+### Supplier master checks
+
+[`app/supplier_checks.py`](app/supplier_checks.py) checks a supplier master CSV (recognised by a `supplier_code` column) and, if uploaded, compares it with an employee master CSV (recognised by `employee_id`). It flags:
+
+- **No SSM registration number** recorded.
+- **Duplicate supplier records:** same name (ignoring punctuation such as "Sdn. Bhd."), same SSM number, or same bank account as an earlier supplier.
+- **Supplier set-up not approved**, or created and approved by the same user.
+- **Staff as suppliers:** supplier bank account or address matches an employee's (possible fictitious supplier or conflict of interest).
+
+Bank account numbers are still removed at upload. With `SAPS_FINGERPRINT_KEY` set in `.env`, each numeric identifier (bank account or MyKad pattern) is replaced by a keyed fingerprint such as `[REDACTED-NUM-kfjeplacmbgdhoan]` (HMAC-SHA256 with the secret key). Equal numbers give equal tokens, so accounts can be compared without storing them. Without the key, values stay plain `[REDACTED]` and the bank comparison does not run. `python -m scripts.setup_env` (also run by `start.ps1`) adds the key to an existing `.env` without changing other values. Upload [`demo_supplier_master.csv`](demo_uploads/demo_supplier_master.csv) and [`demo_employee_master.csv`](demo_uploads/demo_employee_master.csv) to one Audit engagement, then run the audit workflow. Tests: `python -m pytest tests/test_supplier_checks.py -s`.
+
+### General-ledger completeness, materiality, state weekends and holidays
+
+Engagement settings are uploaded as CSV files, so they pass the same upload controls and the draft cites them. Each setting that was applied is listed first in the draft; an unreadable setting is reported, not ignored.
+
+- **Parameters file** (`parameter,value` header): `materiality_myr` and `client_state` (a Malaysian state or federal territory). See [`demo_audit_parameters.csv`](demo_uploads/demo_audit_parameters.csv).
+- **Holiday calendar** (`holiday_date` column, optional `state` column; blank means national). See [`demo_public_holidays_2026.csv`](demo_uploads/demo_public_holidays_2026.csv). It lists only fixed-date national holidays. For real use, load the official gazetted calendar, which includes the lunar-calendar and state holidays that change every year.
+
+With these settings, [`app/ledger_checks.py`](app/ledger_checks.py) and [`app/gl_checks.py`](app/gl_checks.py):
+
+- flag round amounts only at or above the clearly-trivial threshold (5% of materiality), and flag entries **at or above materiality**;
+- apply the **client state's weekend**: Kedah, Kelantan and Terengganu use Friday–Saturday; Johor used Friday–Saturday from 2014 to 2024 and Saturday–Sunday from 2025;
+- flag postings on **public holidays** in the calendar;
+- for a double-entry ledger (`journal_no`, `debit_myr`, `credit_myr`), flag **out-of-balance journals**, **gaps in the journal number sequence**, and lines with both or neither of a debit and a credit.
+
+Without settings files, the original fixed rules apply. Upload [`demo_gl_journal.csv`](demo_uploads/demo_gl_journal.csv) with the two settings files to one Audit engagement, then run the audit workflow. Tests: `python -m pytest tests/test_gl_checks.py -s`.
+
+### Excel uploads for audit rules
+
+[`app/file_conversion.py`](app/file_conversion.py) converts `.xlsx` uploads itself; PDF, Word and text files go through [`app/document_extraction.py`](app/document_extraction.py). Only the scanned text is stored; the original bytes are discarded, and the audit log records the source type and the original file's SHA-256 hash (no content).
+
+- **Excel:** a one-sheet workbook becomes CSV, so all audit rules run on it. A workbook with several sheets becomes text with a `## Sheet:` section per sheet (searchable, but audit rules need one sheet per file). Every sheet, including hidden sheets, rows and columns, is converted, so nothing hidden escapes the scan. Formulas are read as their last calculated values. Workbooks containing macros, or expanding to more than 20 MiB when unzipped, are refused.
+- **PDF and Word:** text is extracted (with local OCR for scanned PDF pages when Tesseract is configured) and stored as `.txt`. Audit rules do not run on PDF or Word tables.
+
+`python -m scripts.make_demo_office_files` builds [`demo_purchase_audit.xlsx`](demo_uploads/demo_purchase_audit.xlsx) (gives the same findings as the CSV) and [`demo_supplier_invoice.pdf`](demo_uploads/demo_supplier_invoice.pdf) from synthetic data. Tests: `python -m pytest tests/test_file_conversion.py -s`.
+
+Use **Upload** to add each fixture to the matching assigned engagement before running its workflow. See [DEMO_SCRIPT.md](DEMO_SCRIPT.md) for a timed presentation script.
 
 ### CoSec database upgrade
 

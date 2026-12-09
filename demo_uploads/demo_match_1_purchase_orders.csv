@@ -1,0 +1,6 @@
+po_number,item_code,po_date,supplier,qty_ordered,unit_price_myr
+PO-2026-101,ITEM-PAPER,2026-10-01,Example Stationery Sdn Bhd (SYNTHETIC),100,12.50
+PO-2026-102,ITEM-TONER,2026-10-01,Example Stationery Sdn Bhd (SYNTHETIC),10,185.00
+PO-2026-103,ITEM-LAPTOP,2026-10-02,Demo IT Supplies Sdn Bhd (SYNTHETIC),5,3200.00
+PO-2026-104,ITEM-CHAIR,2026-10-02,Sample Furniture Sdn Bhd (SYNTHETIC),20,450.00
+PO-2026-105,ITEM-CABLE,2026-10-05,Demo IT Supplies Sdn Bhd (SYNTHETIC),50,15.00

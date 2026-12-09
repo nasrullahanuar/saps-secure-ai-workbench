@@ -1,5 +1,7 @@
 """Seed fictional clients, role accounts, and demo engagements."""
 
+import argparse
+import json
 import secrets
 
 import pyotp
@@ -8,7 +10,7 @@ from sqlalchemy import select
 from app.auth import hash_password
 from app.config import get_settings
 from app.database import initialize_database
-from app.models import Client, Engagement, User
+from app.models import AuditLog, Client, Engagement, User
 
 SERVICE_LINES = ("audit", "accounting", "cosec")
 ALL_SYNTHETIC_ASSIGNMENTS = tuple(
@@ -26,7 +28,7 @@ DEMO_USERS = (
 )
 
 
-def seed(database_url: str | None = None) -> None:
+def seed(database_url: str | None = None, reset_credentials: bool = False) -> None:
     require_mfa = get_settings().mfa_required
     factory = initialize_database(database_url)
     with factory.begin() as session:
@@ -43,17 +45,30 @@ def seed(database_url: str | None = None) -> None:
         for username, role, assignments in DEMO_USERS:
             user = session.scalar(select(User).where(User.username == username))
             created = user is None
-            if created:
+            credentials_generated = created or reset_credentials
+            if credentials_generated:
                 password = secrets.token_urlsafe(18)
                 totp_secret = pyotp.random_base32()
-                user = User(
-                    username=username,
-                    password_hash=hash_password(password),
-                    totp_secret=totp_secret,
-                    role=role,
-                )
-                session.add(user)
-                session.flush()
+                if created:
+                    user = User(
+                        username=username,
+                        password_hash=hash_password(password),
+                        totp_secret=totp_secret,
+                        role=role,
+                    )
+                    session.add(user)
+                    session.flush()
+                else:
+                    user.password_hash = hash_password(password)
+                    user.totp_secret = totp_secret
+                    session.add(AuditLog(
+                        actor_user_id=None,
+                        event_type="demo_credentials_reset",
+                        metadata_json=json.dumps(
+                            {"username": username, "method": "seed_cli_reset"},
+                            sort_keys=True,
+                        ),
+                    ))
 
             existing = {
                 (engagement.client_id, engagement.service_line): engagement
@@ -76,7 +91,7 @@ def seed(database_url: str | None = None) -> None:
                     # Reseeding deliberately restores the broad synthetic partner demo account.
                     engagement.status = "active"
 
-            if not created:
+            if not credentials_generated:
                 print(
                     f"{username}: already exists; ensured {len(assignments)} demo assignment(s) "
                     f"({added} added; no password printed)."
@@ -99,4 +114,14 @@ def seed(database_url: str | None = None) -> None:
 
 
 if __name__ == "__main__":
-    seed()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--reset-credentials",
+        action="store_true",
+        help=(
+            "rotate passwords and TOTP secrets for every demo account and print their new setup; "
+            "existing demo credentials will stop working"
+        ),
+    )
+    args = parser.parse_args()
+    seed(reset_credentials=args.reset_credentials)

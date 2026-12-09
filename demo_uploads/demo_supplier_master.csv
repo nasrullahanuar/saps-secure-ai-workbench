@@ -1,0 +1,7 @@
+supplier_code,supplier_name,ssm_registration_no,address,bank_account_no,created_by,approved_by
+SUP-001,Example Stationery Sdn Bhd (SYNTHETIC),1234567-K,"10 Jalan Contoh 1, Taman Sampel, 06000 Jitra, Kedah",800100200301,admin.one,manager.beta
+SUP-002,Sample Logistics Sdn Bhd (SYNTHETIC),2345678-M,"22 Jalan Contoh 2, Taman Sampel, 06000 Jitra, Kedah",800100200302,admin.one,manager.beta
+SUP-003,Quick Supplies Enterprise (SYNTHETIC),,"5 Lorong Demo 3, Taman Sampel, 06000 Jitra, Kedah",800100200399,staff.gamma,staff.gamma
+SUP-004,Demo IT Supplies Sdn Bhd (SYNTHETIC),3456789-W,"8 Jalan Contoh 4, Taman Sampel, 06000 Jitra, Kedah",800100200304,admin.one,manager.beta
+SUP-005,Demo I.T. Supplies Sdn. Bhd. (SYNTHETIC),3456789-W,"8 Jalan Contoh 4, Taman Sampel, 06000 Jitra, Kedah",800100200304,admin.one,
+SUP-006,Northern Catering Services (SYNTHETIC),4567890-X,"7 Jalan Rumah 9, Taman Sampel, 06000 Jitra, Kedah",800100200306,admin.one,manager.beta

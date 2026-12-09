@@ -18,6 +18,7 @@ class Settings:
     session_timeout_seconds: int
     ollama_audit_model: str = ""
     mfa_required: bool = True
+    fingerprint_key: str = ""
 
 
 def get_settings() -> Settings:
@@ -41,4 +42,5 @@ def get_settings() -> Settings:
         session_timeout_seconds=int(os.getenv("SAPS_SESSION_TIMEOUT_SECONDS", "1800")),
         ollama_audit_model=os.getenv("SAPS_OLLAMA_AUDIT_MODEL", ""),
         mfa_required=not password_only_demo,
+        fingerprint_key=os.getenv("SAPS_FINGERPRINT_KEY", ""),
     )

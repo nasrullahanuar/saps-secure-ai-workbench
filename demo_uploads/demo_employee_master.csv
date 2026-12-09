@@ -1,0 +1,4 @@
+employee_id,employee_name,department,address,bank_account_no
+E-001,Staff Alpha (SYNTHETIC),Purchasing,"3 Jalan Rumah 1, Taman Sampel, 06000 Jitra, Kedah",900100200401
+E-002,Staff Delta (SYNTHETIC),Purchasing,"7 Jalan Rumah 9, Taman Sampel, 06000 Jitra, Kedah",900100200402
+E-003,Staff Gamma (SYNTHETIC),Purchasing,"14 Jalan Rumah 5, Taman Sampel, 06000 Jitra, Kedah",800100200399
