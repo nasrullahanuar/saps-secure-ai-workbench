@@ -35,7 +35,15 @@
           <td>{{ row.control_weakness }}</td>
           <td><strong>{{ row.risk_level }}</strong><p>Impact — {{ row.impact }}</p><p>Likelihood — {{ row.likelihood }}</p><p>{{ row.risk_justification }}</p></td>
           <td>{{ row.objective }}</td>
-          <td><strong>Technique</strong><p>{{ row.technique }}</p><ol>{% for step in row.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+          <td><strong>Technique</strong><p>{{ row.technique }}</p>
+            {% if interactive_procedures %}
+            <details class="manual-disclosure" open>
+              <summary>Procedure flow</summary>
+              <ol class="manual-flow">{% for step in row.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+            </details>
+            {% else %}
+            <ol>{% for step in row.steps %}<li>{{ step }}</li>{% endfor %}</ol>
+            {% endif %}
             <strong>Expected control condition</strong><p>{{ row.expected_condition }}</p>
             {% if row.framework_alignment %}<strong>Framework alignment</strong><p>{{ row.framework_alignment }}</p>{% endif %}
           </td>

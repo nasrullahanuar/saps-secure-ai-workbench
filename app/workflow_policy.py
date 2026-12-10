@@ -39,6 +39,9 @@ WORKFLOWS = {
             "Keep the report concise. Use one short transaction finding per source record and at most two proposals. "
             "Use at most three verification findings. Use source references such as D12:C0. "
             "No entry has been posted. Do not estimate reconciliation totals or claim a reconciliation was performed."
+            " Treat the applicable Malaysian reporting framework and reporting period as unconfirmed unless"
+            " stated in the source. Leave framework applicability, recognition and measurement for reviewer"
+            " verification. Never assert MFRS or MPERS compliance."
         ),
     },
     "cosec": {

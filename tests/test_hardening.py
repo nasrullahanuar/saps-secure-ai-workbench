@@ -80,6 +80,21 @@ def lab(tmp_path):
     return factory, app, login, totp_secret, tmp_path
 
 
+def test_public_host_requires_secure_sessions(monkeypatch, lab):
+    _, _, login, _, storage = lab
+    monkeypatch.setenv("SAPS_PUBLIC_HOST", "saps.example.org")
+    monkeypatch.setenv("SAPS_CLOUDFLARE_TUNNEL_HOST", "")
+    monkeypatch.setenv("SAPS_DEMO_MODE", "false")
+    app = create_app(f"sqlite:///{(storage / 'lab.db').as_posix()}", data_dir=storage,
+                     ollama_client=StubOllama(), vector_store=StubVectors())
+    with TestClient(app, base_url="https://saps.example.org") as browser:
+        assert browser.get("/login", headers={"Host": "localhost"}).status_code == 400
+        assert browser.get("/login").status_code == 200
+        response = login(browser)
+        assert response.status_code == 303
+        assert "; secure" in response.headers["set-cookie"].lower()
+
+
 @pytest.mark.parametrize("connect", ["tcp", "udp"])
 def test_async_sockets_cannot_bypass_egress_guard(connect):
     # 203.0.113.0/24 is reserved for documentation, so no real host can be contacted.

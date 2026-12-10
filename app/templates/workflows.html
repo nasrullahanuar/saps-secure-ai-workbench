@@ -10,8 +10,15 @@
       {% endfor %}
     </select></label>
   {% endmacro %}
-  <section class="page-heading"><div><h1>{{ module.title }}</h1></div></section>
+  <section class="page-heading"><div><h1>{{ module.title }}</h1></div>
+    {% if service == "audit" %}<a class="btn btn-secondary" href="/profile/manual/audit">Audit Task Guide</a>{% endif %}
+  </section>
   <div class="draft-banner">{% if saved_draft and saved_draft.type == "accounting_reconciliation" %}Working draft &middot; verify source coverage before submission{% else %}AI-generated draft - not audit evidence / not an approved entry / not a filed document{% endif %}</div>
+  {% if service == "accounting" %}
+    <p>Before relying on a proposed journal, confirm the applicable MASB framework (MFRS or MPERS), reporting period, and recognition, measurement and classification against the evidence. <a href="/profile/manual#staff">Open the accounting guidance</a>.</p>
+  {% elif service == "audit" %}
+    <p>Use the Malaysian Approved Standards on Auditing as a reference for documenting procedures, assessing risk and evaluating evidence in a financial statement audit. <a href="/profile/manual/audit#audit-review">Open the audit review guide</a>.</p>
+  {% endif %}
   {% if error %}<div class="alert alert-error page-alert" role="alert">{{ error }}</div>{% endif %}
   {% if saved_draft %}
     <section class="card answer-card">

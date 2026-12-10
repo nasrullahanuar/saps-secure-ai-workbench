@@ -8,6 +8,7 @@
   {% if drafts %}<div class="draft-register">{% for draft in drafts %}<article class="card draft-card" id="draft-{{ draft.id }}"><div class="card-header"><div><p class="eyebrow">{{ draft.service_line | title }} · {{ draft.draft_type | replace('_', ' ') | title }}</p><h2>Draft #{{ draft.id }}</h2></div><span class="badge {% if draft.status == 'approved' %}badge-success{% elif draft.status in ['submitted', 'under_review'] %}badge-info{% else %}badge-warning{% endif %}">{{ "Pending Approval" if draft.service_line == "cosec" and draft.status == "submitted" else status_labels.get(draft.status, draft.status | title) }}</span></div><div class="card-body">{% if draft.id in audit_reports %}
       {% set audit_report = audit_reports[draft.id] %}
       {% set report_is_draft = draft.status != 'approved' %}
+      {% set interactive_procedures = true %}
       {% include 'partials/system_audit_report.html' %}
     {% elif draft.draft_type == cosec_report_type %}
       {% set cosec_content = draft.content %}

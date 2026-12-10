@@ -1,0 +1,78 @@
+{% extends "base.html" %}
+{% from "partials/flow_diagram.html" import flow %}
+{% block document_title %}Audit Task Guide | SAPS Secure AI Workbench{% endblock %}
+{% block body_class %}manual-page{% endblock %}
+{% block topbar_title %}Profile / Audit Task Guide{% endblock %}
+{% block content %}
+<div class="manual">
+  <header class="page-heading"><div><h1>Audit Task Guide</h1>
+    <p>Expand each step to see what to check, which evidence to request, and how to handle exceptions. All examples are fictional.</p></div>
+    <a class="btn btn-secondary" href="/profile/manual">User Manual</a>
+  </header>
+  <nav class="manual-nav" aria-label="Audit task contents">
+    <a href="#plan-procedures">Generate procedures</a><a href="#risk-note">Ledger risk note</a><a href="#audit-review">Review and approval</a>
+  </nav>
+
+  <section class="card card-body" id="plan-procedures">
+    <h2>Generate preliminary audit procedures</h2>
+    <p>Use this task when you need an audit plan from one authorized working paper. From <strong>System Audit AI</strong>, open the paper and select <strong>Generate Audit Procedures</strong>. The input limit is 44,000 UTF-8 bytes of extracted text.</p>
+    <h3>Scenario: Quarterly access review</h3>
+    <p>A fictional access register says a supervisor reviews accounts each quarter. The register shows one review marked pending and contains no sign-off record for that item.</p>
+    {{ flow([
+      ("Identify the scope and cite the source", "Use the access register for the selected period. Quote the pending entry and link the report to the working paper."),
+      ("Separate observation, control and risk", "The entry shows a pending review. The quarterly supervisory review is the stated control. Stale access is a potential risk. The register alone leaves actual review completion and continued access unconfirmed."),
+      ("Plan and perform a test", "Obtain the account population and review policy for the quarter. Record the sample and selection rationale. Compare selected accounts with signed reviews and approved access records."),
+      ("Assess the evidence", "If a timely sign-off covers the account, record the evidence and mark the sampled control condition met. If sign-off is missing, document an exception or evidence gap and ask for alternative support."),
+      ("Review and submit", "Check the objective, risk rationale, evidence request, expected control condition and recommendation. Submit from My Drafts after checking that the evidence supports the wording.")
+    ], "Preliminary audit procedure diagram") }}
+  </section>
+
+  <section class="card card-body" id="risk-note">
+    <h2>Draft an audit exception risk note</h2>
+    <p>Use this task to screen synthetic ledger activity in one engagement. Upload a ledger CSV with recognizable date and amount columns, then select the engagement under <strong>Audit exception risk note</strong> and choose <strong>Generate cited draft</strong>. You can use <code>demo_audit_walkthrough.csv</code> for practice.</p>
+
+    <details class="manual-disclosure" open>
+      <summary>Weekend posting</summary>
+      <p>A fictional ledger shows a posting on Saturday, 5 December 2026.</p>
+      {{ flow([
+        ("Confirm the flag", "Check that the source date is the posting date and falls on Saturday or Sunday under the lab rule."),
+        ("Check the business context", "Compare the posting with the batch schedule, invoice date and approval evidence. A scheduled batch can explain a weekend entry."),
+        ("Record the result", "If the batch and approval reconcile, document the explanation. If authorization or timing is unsupported, record the evidence gap and request follow-up.")
+      ], "Weekend posting diagram") }}
+    </details>
+
+    <details class="manual-disclosure">
+      <summary>Round amount</summary>
+      <p>A fictional ledger records an RM 2,000 entry.</p>
+      {{ flow([
+        ("Confirm the flag", "The lab checks non-zero multiples of RM 1,000. Confirm the amount and currency against the ledger line."),
+        ("Verify supporting evidence", "Compare the entry with the invoice, approved purchase and posting description. Check whether the amount is expected for this transaction."),
+        ("Record the result", "Document a supported explanation when the amounts match. If the amount differs or support is missing, record the discrepancy and request the source.")
+      ], "Round amount diagram") }}
+    </details>
+
+    <details class="manual-disclosure">
+      <summary>Possible duplicate</summary>
+      <p>Two fictional ledger rows match on all fields except transaction ID.</p>
+      {{ flow([
+        ("Confirm both source rows", "Compare the full rows, keep both references and verify that the only differing field is the transaction ID."),
+        ("Trace the underlying records", "Compare invoice references, payment evidence and reversals. Check whether the entries represent distinct transactions or a correction."),
+        ("Record the result", "Document separately supported entries. If both postings trace to the same obligation, flag them for investigation and identify which evidence still needs checking.")
+      ], "Possible duplicate diagram") }}
+    </details>
+    <p>Check every flag against the original source. The lab uses fixed rules and recognizes selected ledger formats, so coverage depends on the input.</p>
+  </section>
+
+  <section class="card card-body" id="audit-review">
+    <h2>Review, revise and release</h2>
+    {{ flow([
+      ("Staff checks and submits", "Open My Drafts, confirm scope and citations, then submit to capture the review version."),
+      ("Partner starts independent review", "Open Approvals, start review and compare the submitted claims with the cited source excerpts."),
+      ("Approve or return for revision", "Approval releases that version for authorized viewing and export. Rejection records comments and sends the preparer back to My Drafts to revise and resubmit.")
+    ], "Audit review and release diagram") }}
+  </section>
+  {% if user.role == 'audit_staff' %}
+  <p><a class="btn btn-primary" href="/ai/audit">Open System Audit AI</a></p>
+  {% endif %}
+</div>
+{% endblock %}

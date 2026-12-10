@@ -10,6 +10,26 @@ permissions:
   contents: read
 
 jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Verify version and documentation
+        env:
+          BASE_REVISION: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          if git cat-file -e "${BASE_REVISION}^{commit}" 2>/dev/null; then
+            python -m scripts.check_release --base "$BASE_REVISION" --head HEAD
+          else
+            python -m scripts.check_release --head HEAD
+          fi
+
   pytest:
     strategy:
       fail-fast: false

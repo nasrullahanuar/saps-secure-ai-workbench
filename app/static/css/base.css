@@ -60,8 +60,6 @@ svg { display: block; flex: 0 0 auto; }
 .login-card h1 { margin: 0; font-size: 26px; letter-spacing: -.03em; }
 .login-card .intro { margin: var(--space-2) 0 var(--space-6); color: var(--text-muted); }
 .login-card form { display: grid; gap: var(--space-4); }
-.login-security { display: flex; gap: var(--space-3); margin-top: var(--space-6); padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); background: var(--surface-muted); color: var(--text-muted); font-size: 12px; }
-.login-security svg { color: var(--teal-700); }
 .login-footnote { margin: var(--space-4) 0 0; color: var(--text-soft); font-size: 10px; font-weight: 800; letter-spacing: .12em; text-align: center; }
 
 @media (max-width: 760px) {

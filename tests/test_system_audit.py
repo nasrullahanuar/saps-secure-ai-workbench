@@ -114,7 +114,7 @@ def test_upload_to_rendered_report(tmp_path, extension):
     assert "unrelated-name" not in messages[1]["content"]
     assert "procedures" in schema["required"]
     for label in ["Self-approved changes", "Expected control condition", "Verified audit findings",
-                  "Download is available", "Audit Evidence"]:
+                  "Download is available", "Audit Evidence", "Procedure flow"]:
         assert label in response.text
 
 
@@ -195,6 +195,7 @@ def test_report_download_after_independent_approval(tmp_path):
     assert report.status_code == 200
     assert "attachment" in report.headers["Content-Disposition"]
     assert "Nimbus export and approval logs" in report.text
+    assert "<summary>Procedure flow</summary>" not in report.text
 
 
 @pytest.mark.skipif(not os.getenv("SAPS_TEST_LIVE_AUDIT"), reason="Requires a running local Ollama model")

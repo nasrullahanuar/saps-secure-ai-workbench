@@ -18,11 +18,15 @@
       {% if result.corporate_kind %}<p>Detected corporate document type: {{ result.corporate_kind }}</p>{% endif %}
       {% if result.categories %}<div><span class="field-label">Detected and redacted</span><ul class="finding-list">{% for category in result.categories %}{% set finding_label = {'mykad': 'NRIC / MyKad pattern', 'passport': 'Passport-like ID', 'bank_account': 'Bank account number', 'tax_identifier': 'Tax identifier', 'api_key': 'API key', 'bearer_token': 'Bearer token', 'client_secret': 'Client secret', 'password': 'Password'}.get(category, category | replace('_', ' ') | title) %}<li><span class="severity-dot" aria-hidden="true"></span>{{ finding_label }} detected - redacted</li>{% endfor %}</ul></div>{% else %}<div class="alert alert-success"><span>Scan clear. The synthetic document was stored under the selected engagement.</span></div>{% endif %}
       <p class="result-note">Matched values are never displayed in this result or included in the audit event.</p>
-      {% set audit_document_id = result.document_id %}
-      {% set audit_client_id = result.client_id %}
-      {% set audit_service_line = result.service_line %}
-      {% include 'partials/system_audit_form.html' %}
-      <a href="/documents/{{ result.document_id }}?client_id={{ result.client_id }}&amp;service_line={{ result.service_line }}#system-audit">View extracted document</a>
+      {% if user.role == 'audit_staff' and result.service_line == 'audit' %}
+        {% set audit_document_id = result.document_id %}
+        {% set audit_client_id = result.client_id %}
+        {% set audit_service_line = result.service_line %}
+        {% include 'partials/system_audit_form.html' %}
+      {% elif user.role == 'accounting_staff' and result.service_line == 'accounting' %}
+        <a class="btn btn-primary" href="/ai/accounting">Open Accounting AI</a>
+      {% endif %}
+      <a href="/documents/{{ result.document_id }}?client_id={{ result.client_id }}&amp;service_line={{ result.service_line }}{% if user.role == 'audit_staff' and result.service_line == 'audit' %}#system-audit{% endif %}">View extracted document</a>
     </section>
   {% endif %}
 

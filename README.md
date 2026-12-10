@@ -2,7 +2,7 @@
 
 [![tests](https://github.com/nasrullahanuar/saps-secure-ai-workbench/actions/workflows/tests.yml/badge.svg)](https://github.com/nasrullahanuar/saps-secure-ai-workbench/actions/workflows/tests.yml)
 
-**The app is not hosted online, by design.** GitHub holds the code and runs the mocked tests. The app, data, and AI model run only on your own computer at `http://127.0.0.1:8000`.
+**The default setup runs locally at `http://127.0.0.1:8000`.** GitHub holds the code and runs the mocked tests. A hosted demo can expose the browser interface over HTTPS while FastAPI and Ollama communicate on the same server over loopback.
 
 ## Purpose
 
@@ -11,6 +11,18 @@ This is a university lab demonstrator for the fictional Seri Aman Professional S
 The app is a teaching prototype, not a production audit, accounting, company-secretarial, or records-management system. See [LIMITATIONS.md](LIMITATIONS.md) before presenting what the controls establish.
 
 ## Architecture
+
+Open **Profile → User Manual** for task instructions and embedded workflow diagrams. IT administrators can open **System Documentation** from the sidebar or profile menu. The footer shows the running version and links to its release history.
+
+### Malaysian references
+
+The lab supports source-based journal proposals, evidence review and versioned approval for synthetic exercises. The applicable reporting framework and period determine recognition, measurement, classification and disclosure. An in-app approval records an internal decision for the submitted version. Consult the authoritative editions for a real engagement. [MASB reporting frameworks](https://www.parlimen.gov.my/ipms/eps/2025-08-26/ST.137.2025%20-%20ST137.2025.pdf#page=57) · [MIA Malaysian Approved Standards on Auditing](https://mia.org.my/storage/2022/04/MIA_Malaysian_Approved_Standards_on_Auditing_Part_1.pdf) · [IAASB standards and pronouncements](https://www.iaasb.org/standards-pronouncements)
+
+### Release maintenance
+
+Update `app/templates/user_manual.html` and the affected task guide alongside user-visible changes, and `app/templates/system_documentation.html` alongside technical changes. For runtime changes, increment `project.version` in `pyproject.toml` and prepend a dated entry with the same version to `app/releases.toml`. After staging, run `python -m scripts.check_release --base HEAD`. CI checks the same requirements against the comparison branch. Set `SAPS_BUILD_REVISION` to the full Git commit at deployment to display its short identifier on the version page.
+
+### Components
 
 - **Web app.** FastAPI, Jinja2, local CSS and JavaScript, and vendored HTMX. The lab server binds to loopback.
 - **Identity and access.** SQLite stores accounts and client/service assignments. Argon2 password verification, session expiry, account state, roles, and the relevant assignment guard protected actions. TOTP MFA is required by default. Account status changes, role changes, recovery, and database restore revoke affected sessions.
@@ -66,6 +78,18 @@ ollama pull gemma3:latest
 ```
 
 To use the same audit model as this workspace, set `SAPS_OLLAMA_AUDIT_MODEL=gemma3:latest` in `.env`. The file is gitignored. The setup command generates a session secret and Fernet backup key locally without printing either. Keep the backup key safe and separate from backup files. The seed command prints the new demo password and authenticator setup once. Authenticator setup is optional in password-only demo mode. Store the generated login setup locally; rerunning the seed skips existing accounts and does not reveal their credentials.
+
+## Hosted classroom demo
+
+Use a fresh Linux instance with Python 3.11 or newer, Ollama, and persistent storage. Follow the Linux setup steps with a fresh database and generated credentials. Point the public DNS name to the server and configure an HTTPS reverse proxy to forward requests to `127.0.0.1:8000` with the original Host header. Only the reverse proxy needs to accept public web traffic.
+
+In the server's `.env`, set `SAPS_PUBLIC_HOST` to the exact DNS hostname, `SAPS_DEMO_MODE=false`, and `MFA_REQUIRED=true`. Keep the classroom tunnel settings empty. Run FastAPI as an unprivileged service from the project directory, using one worker and trusting forwarded headers from the loopback proxy:
+
+```sh
+.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+```
+
+Configure the service to start on boot. Give visitors scoped demo accounts and share their passwords and authenticator enrollment details privately. Use synthetic documents only.
 
 ## Local demo sign-in
 

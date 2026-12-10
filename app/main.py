@@ -62,6 +62,7 @@ from app.report_workflow import (
 from app.scanner import scan_text
 from app.system_audit import AuditReport, InvalidAuditReport, MAX_AUDIT_BYTES, analyze_document
 from app.vector_store import ChromaVectorStore
+from app.version import BUILD_REVISION, RELEASES, VERSION
 from app.web_security import add_web_security
 from app.workflow_policy import MODULE_SERVICES, MODULES, WORKFLOWS, cited_references, valid_cited_claim_lines
 
@@ -79,6 +80,7 @@ def create_app(
     vector_store=None,
 ) -> FastAPI:
     settings = get_settings()
+    public_host = os.getenv("SAPS_PUBLIC_HOST", "").strip().lower()
     active_database_url = database_url or settings.database_url
     backup_root = Path("backups").resolve()
     timeout = session_timeout_seconds or settings.session_timeout_seconds
@@ -98,12 +100,13 @@ def create_app(
         secret_key=secret_key,
         max_age=timeout,
         same_site="strict",
-        https_only=False,
+        https_only=bool(public_host),
     )
-    add_web_security(application)
+    add_web_security(application, public_host=public_host)
     login_guard = LoginGuard()
     application.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    templates.env.globals["app_version"] = VERSION
     def is_loopback(host: str | None) -> bool:
         try:
             return ip_address(host).is_loopback
@@ -328,6 +331,24 @@ def create_app(
                 Document.ingestion_status.in_(("accepted", "redacted")),
             ).order_by(Document.created_at.desc(), Document.id.desc())
         ).all()
+
+    @application.get("/profile/manual", response_class=HTMLResponse)
+    def user_manual(request: Request, user: User = Depends(require_user)):
+        return templates.TemplateResponse(request, "user_manual.html", {"user": user})
+
+    @application.get("/profile/manual/audit", response_class=HTMLResponse)
+    def audit_manual(request: Request, user: User = Depends(require_user)):
+        return templates.TemplateResponse(request, "audit_manual.html", {"user": user})
+
+    @application.get("/admin/system-documentation", response_class=HTMLResponse)
+    def system_documentation(request: Request, user: User = Depends(require_it)):
+        return templates.TemplateResponse(request, "system_documentation.html", {"user": user})
+
+    @application.get("/versions", response_class=HTMLResponse)
+    def versions(request: Request, user: User = Depends(require_user)):
+        return templates.TemplateResponse(request, "versions.html", {
+            "user": user, "releases": RELEASES, "build_revision": BUILD_REVISION,
+        })
 
     @application.get("/dashboard", response_class=HTMLResponse)
     def dashboard(request: Request, session: Session = Depends(db_session), user: User = Depends(require_user)):

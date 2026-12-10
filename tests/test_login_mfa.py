@@ -89,6 +89,40 @@ def local_browser(app, **kwargs):
     return TestClient(app, base_url="http://127.0.0.1:8000", client=("127.0.0.1", 50000), **kwargs)
 
 
+def test_profile_manual_access_for_each_role(demo_accounts):
+    _, db_url, credentials = demo_accounts
+    app = create_app(db_url)
+    for path in ("/profile/manual", "/profile/manual/audit", "/admin/system-documentation", "/versions"):
+        response = local_browser(app).get(path, follow_redirects=False)
+        assert response.status_code == 303 and response.headers["location"] == "/login"
+
+    for username in credentials.keys() - {"inactive_demo"}:
+        browser = local_browser(app)
+        password, _ = credentials[username]
+        dashboard = browser.post("/login", data={"username": username, "password": password})
+        assert 'href="/profile/manual"' in dashboard.text
+        manual = browser.get("/profile/manual")
+        assert manual.status_code == 200 and "<h1>User Manual</h1>" in manual.text
+        assert 'aria-label="Report workflow diagram"' in manual.text
+        assert "Rejected → Revise → Resubmit" in manual.text
+        guide = browser.get("/profile/manual/audit")
+        assert guide.status_code == 200
+        for scenario in ("Quarterly access review", "Weekend posting", "Round amount", "Possible duplicate"):
+            assert scenario in guide.text
+        assert ('href="/ai/audit">Open System Audit AI' in guide.text) == (username == "demo_audit")
+        system = browser.get("/admin/system-documentation")
+        if username == "demo_it_admin":
+            assert system.status_code == 200
+            assert 'aria-label="Infrastructure diagram"' in system.text
+            assert "MASB MFRS / MPERS" in system.text
+        else:
+            assert system.status_code == 403
+            assert 'href="/admin/system-documentation"' not in dashboard.text
+        versions = browser.get("/versions")
+        assert versions.status_code == 200 and "Running release" in versions.text
+        assert 'href="/versions"' in dashboard.text
+
+
 def test_password_only_demo_all_five_roles_and_denials(demo_accounts):
     factory, db_url, credentials = demo_accounts
     app = create_app(db_url)

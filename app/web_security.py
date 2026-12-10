@@ -1,5 +1,9 @@
 """Browser-facing protections applied by the server to every request."""
 
+import base64
+import hmac
+import os
+import re
 from urllib.parse import urlsplit
 
 from fastapi import FastAPI, Request
@@ -29,10 +33,37 @@ def is_cross_site(request: Request) -> bool:
     return origin is not None and urlsplit(origin).netloc != request.headers.get("host")
 
 
-def add_web_security(application: FastAPI) -> None:
+def add_web_security(application: FastAPI, *, public_host: str = "") -> None:
+    tunnel_host = os.getenv("SAPS_CLOUDFLARE_TUNNEL_HOST", "").strip().lower()
+    tunnel_passphrase = os.getenv("SAPS_CLOUDFLARE_TUNNEL_PASSPHRASE", "")
+    allowed_hosts = ALLOWED_HOSTS.copy()
+    if public_host:
+        dns_label = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+        if len(public_host) > 253 or not re.fullmatch(rf"(?:{dns_label}\.)+{dns_label}", public_host):
+            raise ValueError("SAPS_PUBLIC_HOST must be a single DNS hostname")
+        allowed_hosts = [public_host]
+        if tunnel_host:
+            raise ValueError("Configure either SAPS_PUBLIC_HOST or the classroom tunnel")
+    if tunnel_host:
+        if not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.trycloudflare\.com", tunnel_host):
+            raise ValueError("SAPS_CLOUDFLARE_TUNNEL_HOST must be a single trycloudflare.com hostname")
+        if len(tunnel_passphrase) < 24:
+            raise ValueError("Configure a tunnel passphrase of at least 24 characters")
+        allowed_hosts.append(tunnel_host)
+    expected_token = base64.b64encode(f"lecturer:{tunnel_passphrase}".encode())
+
     @application.middleware("http")
     async def protect(request: Request, call_next):
-        if is_cross_site(request):
+        host = request.headers.get("host", "").split(":", 1)[0].lower()
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if tunnel_host and host == tunnel_host and (
+            scheme.lower() != "basic" or not hmac.compare_digest(token.encode(), expected_token)
+        ):
+            response = PlainTextResponse(
+                "Demo passphrase required", status_code=401,
+                headers={"WWW-Authenticate": 'Basic realm="SAPS classroom demo"'},
+            )
+        elif is_cross_site(request):
             response = PlainTextResponse("Cross-site request blocked", status_code=403)
         else:
             response = await call_next(request)
@@ -41,4 +72,4 @@ def add_web_security(application: FastAPI) -> None:
             response.headers["Cache-Control"] = "no-store"
         return response
 
-    application.add_middleware(TrustedHostMiddleware, allowed_hosts=ALLOWED_HOSTS, www_redirect=False)
+    application.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts, www_redirect=False)

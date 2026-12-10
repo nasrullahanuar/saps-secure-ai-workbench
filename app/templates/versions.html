@@ -1,0 +1,18 @@
+{% extends "base.html" %}
+{% block document_title %}Version History | SAPS Secure AI Workbench{% endblock %}
+{% block body_class %}manual-page{% endblock %}
+{% block topbar_title %}Version History{% endblock %}
+{% block content %}
+<div class="manual">
+  <header class="page-heading"><div><h1>Version History</h1>
+    <p>Running release <strong>{{ app_version }}</strong>{% if build_revision %} &middot; Build <code>{{ build_revision }}</code>{% endif %}</p>
+  </div></header>
+  {% for release in releases %}
+  <section class="card card-body" aria-labelledby="release-{{ loop.index }}">
+    <h2 id="release-{{ loop.index }}">{{ release.version }} &middot; {{ release.title }}</h2>
+    {% if release.date %}<p><time datetime="{{ release.date.isoformat() }}">{{ release.date.strftime('%d %B %Y') }}</time></p>{% endif %}
+    <ul>{% for change in release.changes %}<li>{{ change }}</li>{% endfor %}</ul>
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

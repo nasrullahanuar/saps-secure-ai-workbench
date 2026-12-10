@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "saps-lab"
-version = "0.2.0"
+version = "0.3.0"
 description = "Synthetic, local-only security controls demonstrator for SAPS"
 requires-python = ">=3.11"
 dependencies = [
@@ -32,6 +32,9 @@ dev = ["pytest>=9.0.3,<10", "httpx>=0.27,<1.0", "itsdangerous>=2.2,<3.0"]
 
 [tool.setuptools.packages.find]
 include = ["app*"]
+
+[tool.setuptools.package-data]
+app = ["releases.toml"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

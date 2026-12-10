@@ -23,9 +23,7 @@
 .topbar { position: sticky; z-index: 5; top: 0; display: flex; min-height: 72px; align-items: center; justify-content: space-between; gap: var(--space-4); padding: 0 var(--space-8); border-bottom: 1px solid var(--border); background: color-mix(in srgb, var(--surface) 94%, transparent); backdrop-filter: blur(12px); }
 .topbar-title { color: var(--text-muted); font-size: 12px; font-weight: 650; }
 .topbar-actions { display: flex; align-items: center; gap: var(--space-3); }
-.user-block { display: grid; grid-template-columns: auto auto; align-items: center; column-gap: var(--space-2); }
 .user-name { color: var(--text); font-size: 12px; font-weight: 750; }
-.user-meta { grid-column: 1 / -1; color: var(--text-soft); font-size: 10px; text-align: right; }
 .avatar { display: grid; width: 34px; height: 34px; place-items: center; border-radius: 50%; background: var(--teal-100); color: var(--teal-700); font-size: 12px; font-weight: 800; }
 .demo-banner { display: flex; align-items: center; gap: var(--space-2); padding: 9px var(--space-8); border-bottom: 1px solid #cce7e3; background: var(--teal-100); color: var(--teal-700); font-size: 11px; font-weight: 850; letter-spacing: .1em; }
 .demo-banner svg { width: 15px; height: 15px; }

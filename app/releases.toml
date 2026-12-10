@@ -1,0 +1,15 @@
+[[releases]]
+version = "0.3.0"
+date = 2026-12-10
+title = "Workflow guides and release tracking"
+changes = [
+  "Expanded the profile manual to the full workspace with embedded workflow diagrams and audit scenarios.",
+  "Added admin-only system documentation covering infrastructure, algorithms and operational controls.",
+  "Added Malaysian reporting and auditing references for staff and reviewers.",
+  "Added a version footer, release history and automated documentation checks.",
+]
+
+[[releases]]
+version = "0.2.0"
+title = "Workbench baseline"
+changes = ["Established the local, engagement-scoped workbench with departmental drafting and independent report review."]

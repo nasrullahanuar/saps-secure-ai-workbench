@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="/static/css/tokens.css">
   <link rel="stylesheet" href="/static/css/base.css">
   <link rel="stylesheet" href="/static/css/components.css">
+  <link rel="stylesheet" href="/static/css/manual.css">
   <script defer src="/static/vendor/htmx.min.js"></script>
   <script defer src="/static/js/app.js"></script>
 </head>
@@ -49,6 +50,7 @@
           {% set nav = [
             ("/admin/users", "User Management"), ("/admin/logs", "System Logs"), ("/admin/health", "System Health"),
             ("/admin/backups", "Backup & Recovery"), ("/admin/deletion", "Secure Deletion"),
+            ("/admin/system-documentation", "System Documentation"),
           ] %}
         {% endif %}
         {% for url, title in nav %}
@@ -77,8 +79,17 @@
           <button class="btn-icon" type="button" data-theme-toggle aria-label="Switch to dark mode" title="Switch theme">
             <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M4.93 4.93l1.42 1.42m11.3 11.3 1.42 1.42M2 12h2m16 0h2M4.93 19.07l1.42-1.42m11.3-11.3 1.42-1.42"/></svg>
           </button>
-          <span class="avatar" aria-hidden="true">{{ user.username[:1] | upper }}</span>
-          <span class="user-block"><span class="user-name">{{ user.username }}</span><span class="user-meta">Signed in</span></span>
+          <details class="profile-menu">
+            <summary aria-label="Profile for {{ user.username }}">
+              <span class="avatar" aria-hidden="true">{{ user.username[:1] | upper }}</span>
+              <span class="user-name">{{ user.username }}</span>
+            </summary>
+            <div class="profile-links">
+              <a href="/profile/manual" {% if active_path == '/profile/manual' %}aria-current="page"{% endif %}>User Manual</a>
+              <a href="/profile/manual/audit" {% if active_path == '/profile/manual/audit' %}aria-current="page"{% endif %}>Audit Task Guide</a>
+              {% if user.role == "it_admin" %}<a href="/admin/system-documentation" {% if active_path == '/admin/system-documentation' %}aria-current="page"{% endif %}>System Documentation</a>{% endif %}
+            </div>
+          </details>
           <form method="post" action="/logout"><button class="btn btn-ghost" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg><span class="logout-text">Log out</span></button></form>
         </div>
       </header>
@@ -87,7 +98,9 @@
         LAB DEMO - SYNTHETIC DATA ONLY
       </div>
       <main class="main-content" id="main-content">{% block content %}{% endblock %}</main>
-      <footer class="footer-note">SAPS Secure AI Workbench <span aria-hidden="true">&middot;</span> Local university lab demonstrator</footer>
+      <footer class="footer-note">SAPS Secure AI Workbench <span aria-hidden="true">&middot;</span>
+        <a href="/versions" {% if active_path == '/versions' %}aria-current="page"{% endif %}>Version {{ app_version }} &amp; history</a>
+      </footer>
     </div>
   </div>
 {% endblock %}

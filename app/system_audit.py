@@ -72,7 +72,10 @@ obtain, the pass condition, and conditional corrective action. Name the populati
 selection rationale and how to record exceptions when applicable. Use inspection, observation,
 inquiry, reperformance, sampling, reconciliation or read-only CAATTs where appropriate.
 Reference ISACA IT Audit and Assurance Standards, COBIT 2019, ISO/IEC 27001 or the COSO Internal
-Control Framework only at framework/topic level where relevant. Never invent clause numbers,
+Control Framework only at framework/topic level where relevant. For a financial statement audit
+scenario, use Malaysia-adopted ISA topics only as planning context where relevant: audit
+documentation (ISA 230), risk assessment (ISA 315) and audit evidence (ISA 500).
+Never invent clause numbers,
 evidence, findings or compliance conclusions. Leave framework_alignment empty if inapplicable.
 """
 

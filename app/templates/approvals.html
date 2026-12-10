@@ -20,6 +20,7 @@
         {% if draft.id in audit_reports %}
           {% set audit_report = audit_reports[draft.id] %}
           {% set report_is_draft = true %}
+          {% set interactive_procedures = true %}
           {% include 'partials/system_audit_report.html' %}
         {% elif draft.draft_type == cosec_report_type %}
           {% set cosec_content = version.content %}

@@ -1,0 +1,101 @@
+{% extends "base.html" %}
+{% from "partials/flow_diagram.html" import flow %}
+{% block document_title %}System Documentation | SAPS Secure AI Workbench{% endblock %}
+{% block body_class %}manual-page{% endblock %}
+{% block topbar_title %}Administration / System Documentation{% endblock %}
+{% block content %}
+<div class="manual">
+  <header class="page-heading"><div><h1>System Documentation</h1>
+    <p>Developer and operator reference for version {{ app_version }}.</p></div>
+    <a class="btn btn-secondary" href="/versions">Version History</a>
+  </header>
+  <nav class="manual-nav" aria-label="System documentation contents">
+    <a href="#architecture">Infrastructure</a><a href="#algorithms">Algorithms</a>
+    <a href="#security">Security and recovery</a><a href="#standards">Malaysia standards</a>
+    <a href="#release">Release and deploy</a>
+  </nav>
+
+  <section class="card card-body" id="architecture">
+    <h2>Infrastructure and request flow</h2>
+    <p>The application uses FastAPI and Uvicorn, Jinja templates, local CSS and JavaScript, and vendored HTMX. SQLAlchemy manages SQLite. The local model service is Ollama, with embedded Chroma for vectors.</p>
+    {{ flow([
+      ("Browser", "Opens the local address or the active HTTPS classroom link."),
+      ("HTTPS tunnel", "Cloudflare Quick Tunnel forwards classroom traffic to the FastAPI loopback origin. Direct local use bypasses the tunnel."),
+      ("FastAPI", "Resolves the account, session and permitted role. Business endpoints also check the active client and service-line assignment."),
+      ("Workspace storage", "SQLite holds metadata and history. Redacted documents and scoped Chroma collections live under the configured data directory."),
+      ("Local Ollama", "Supplies embeddings and model responses at 127.0.0.1:11434. The browser communicates with FastAPI.")
+    ], "Infrastructure diagram") }}
+    <dl>
+      <dt>Local and classroom origins</dt><dd>Local access typically uses port 8000. The current classroom tunnel forwards to port 18190. For classroom access configure the exact <code>SAPS_PUBLIC_HOST</code>, require MFA, and run the origin from the intended workspace so its relative data and database paths resolve correctly.</dd>
+      <dt>Model configuration</dt><dd><code>SAPS_OLLAMA_MODEL</code>, <code>SAPS_OLLAMA_EMBED_MODEL</code>, and optional <code>SAPS_OLLAMA_AUDIT_MODEL</code> select installed tags. Use System Health to inspect availability.</dd>
+      <dt>Code layout</dt><dd><code>app/main.py</code> defines route and dependency boundaries. <code>app/templates</code> and <code>app/static</code> supply the UI. <code>app/models.py</code> and <code>app/database.py</code> define persisted state. Maintenance and verification commands live in <code>scripts</code>, and regression checks in <code>tests</code>.</dd>
+    </dl>
+  </section>
+
+  <section class="card card-body" id="algorithms">
+    <h2>Data and decision algorithms</h2>
+    {{ flow([
+      ("Authorize", "Resolve the user’s role and check the selected engagement before using business data."),
+      ("Ingest and redact", "Read approved formats, extract text, scan patterns and store redacted text with metadata."),
+      ("Select evidence", "Use scoped retrieval or a workflow’s explicitly selected documents and deterministic records."),
+      ("Generate and validate", "Send bounded evidence to the loopback model. Validate structure and allowed source references before saving."),
+      ("Version and review", "Snapshot a submitted report and citations. Store an independent review decision for that version.")
+    ], "Data and model processing diagram") }}
+    <details class="manual-disclosure" open>
+      <summary>Extraction, chunking and retrieval</summary>
+      <p><code>document_extraction.py</code> parses supported files. <code>scanner.py</code> applies heuristic redaction. <code>retrieval.py</code> splits text into 700-character chunks with 80-character overlap by default, embeds them locally and searches the scope-specific Chroma store. Recheck scoped sources and treat document content as untrusted input. Citations identify the selected evidence and need human verification.</p>
+    </details>
+    <details class="manual-disclosure">
+      <summary>System Audit AI and ledger screening</summary>
+      <p><code>system_audit.py</code> gives the local model numbered lines from one redacted paper. It validates a structured report and resolves each procedure’s cited line against the supplied document. <code>ledger_checks.py</code> uses decimal arithmetic, Saturday/Sunday dates, and comparable row fields excluding transaction identifiers to flag possible exceptions. These are screening criteria for the synthetic dataset.</p>
+    </details>
+    <details class="manual-disclosure">
+      <summary>Accounting and CoSec</summary>
+      <p><code>department_reports.py</code> compares eligible invoice and ledger rows by supplier, reference and currency, validates proposed debit and credit amounts, and checks cited source references. <code>cosec.py</code> categorizes selected redacted documents and supports source-based drafts and calendar tasks. Staff verify applicability and dates before entering deadlines.</p>
+    </details>
+    <details class="manual-disclosure">
+      <summary>Versioned report transition</summary>
+      <p><code>report_workflow.py</code> validates draft content and scoped citations, conditionally updates the current status, and snapshots the submitted report. The independently assigned partner reviews the submitted version. Rejection returns the report to the preparer to revise and submit a new version.</p>
+    </details>
+  </section>
+
+  <section class="card card-body" id="security">
+    <h2>Security, storage and recovery</h2>
+    <ul>
+      <li><strong>Identity.</strong> Argon2 password verification, time-based one-time codes, signed sessions, account state, and server-side authorization protect authenticated operations. Hosted configuration uses secure session cookies and an explicit allowed host.</li>
+      <li><strong>Process boundary.</strong> The Python socket egress guard limits the app process to loopback. Host network and filesystem controls are managed separately. The tunnel is an independent host process.</li>
+      <li><strong>Audit records.</strong> Hash links and database controls support log verification. Keep the filesystem and database owner protected because they can replace stored data.</li>
+      <li><strong>Recovery.</strong> Encrypted backups contain the configured SQLite data and document/vector trees. Stop every origin using that workspace before restore and verify the audit chain before restarting.</li>
+      <li><strong>Deletion.</strong> An assigned partner authorizes the client deletion and a separate IT administrator executes it. Retained backups and external copies follow their own retention process.</li>
+    </ul>
+  </section>
+
+  <section class="card card-body" id="standards">
+    <h2>Malaysian accounting and auditing references</h2>
+    <p>The workflow illustrates selected Malaysian reporting and audit practices using synthetic records. Production use requires a qualified practitioner to assess the applicable framework, evidence and controls for the entity and period.</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Malaysian standards mapping">
+      <table class="data-table">
+        <thead><tr><th scope="col">Reference</th><th scope="col">Workbench support</th><th scope="col">Reviewer responsibility</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">MASB MFRS / MPERS</th><td>Source-based, balanced journal proposals and reconciliation by reference and currency.</td><td>Confirm reporting framework and period. Check recognition, measurement, classification and necessary disclosures against the applicable standard.</td></tr>
+          <tr><th scope="row">ISA 230 &middot; Audit documentation</th><td>Versioned submissions, citation snapshots and review decisions.</td><td>Record procedures, evidence, significant judgments and conclusions appropriate to the engagement.</td></tr>
+          <tr><th scope="row">ISA 315 (Revised 2019) &middot; Risk assessment</th><td>Preliminary scope, controls, risk indicators and proposed procedures.</td><td>Understand the entity and controls and assess risks of material misstatement.</td></tr>
+          <tr><th scope="row">ISA 500 &middot; Audit evidence</th><td>Scoped evidence excerpts and evidence requests in reports.</td><td>Evaluate relevance, reliability, sufficiency and appropriateness of the evidence obtained.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p>Consult the Malaysian Accounting Standards Board and the Malaysian Institute of Accountants for authoritative applicability and effective editions. The source links are recorded in the project README.</p>
+  </section>
+
+  <section class="card card-body" id="release">
+    <h2>Maintain, verify and deploy a release</h2>
+    {{ flow([
+      ("Update affected guidance", "Change the in-app manual for user-visible behavior and this page for system behavior, algorithms and operation."),
+      ("Record the release", "Update the package version and add a newest-first entry in app/releases.toml. The footer and release page read this file."),
+      ("Run checks", "Run pytest and the release check. CI checks application changes against affected documentation and version metadata."),
+      ("Deploy and verify", "Restart the intended FastAPI origin with the new commit identifier and verify sign-in, the help pages and the version badge.")
+    ], "Release lifecycle diagram") }}
+    <p>The optional <code>SAPS_BUILD_REVISION</code> environment value displays the first 12 characters of a deployed Git commit on the version page. A Quick Tunnel restart produces a new public hostname and requires a matching origin configuration. An origin-only restart can keep the current tunnel and link.</p>
+  </section>
+</div>
+{% endblock %}
