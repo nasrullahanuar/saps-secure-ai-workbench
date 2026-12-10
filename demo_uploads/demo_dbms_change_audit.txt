@@ -1,0 +1,7 @@
+FICTIONAL WORKING PAPER | Orchard Training Database | October 2026
+Scope: October database schema changes and control over production deployments.
+Deployment history records training schema change CHG-DEMO-41 at 09:00 on 8 October.
+The change register records approval for CHG-DEMO-41 at 14:00 on 8 October.
+The change record contains a test result and a rollback plan but no emergency approval reference.
+The fictional policy requires prior approval for routine changes and a documented exception under the emergency process.
+The supplied deployment history covers 1 October through 31 October. Its completeness has not been independently verified.

@@ -92,7 +92,8 @@ def local_browser(app, **kwargs):
 def test_profile_manual_access_for_each_role(demo_accounts):
     _, db_url, credentials = demo_accounts
     app = create_app(db_url)
-    for path in ("/profile/manual", "/profile/manual/audit", "/admin/system-documentation", "/versions"):
+    for path in ("/profile/manual", "/profile/manual/audit", "/profile/manual/audit/samples/demo_dbms_audit.txt",
+                 "/admin/system-documentation", "/versions"):
         response = local_browser(app).get(path, follow_redirects=False)
         assert response.status_code == 303 and response.headers["location"] == "/login"
 
@@ -113,6 +114,12 @@ def test_profile_manual_access_for_each_role(demo_accounts):
         assert guide.status_code == 200
         for scenario in ("Quarterly access review", "Weekend posting", "Round amount", "Possible duplicate"):
             assert scenario in guide.text
+        assert "Privileged access review" in guide.text and "Requirements traceability" in guide.text
+        sample = browser.get("/profile/manual/audit/samples/demo_sdlc_traceability_audit.txt")
+        assert sample.status_code == 200
+        assert "attachment" in sample.headers["Content-Disposition"]
+        assert "FICTIONAL WORKING PAPER" in sample.text
+        assert browser.get("/profile/manual/audit/samples/.env").status_code == 404
         assert ('href="/ai/audit">Open System Audit AI' in guide.text) == (username == "demo_audit")
         system = browser.get("/admin/system-documentation")
         if username == "demo_it_admin":

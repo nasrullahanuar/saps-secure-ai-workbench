@@ -50,6 +50,10 @@ class RecordingModel:
         self.calls.append((messages, schema))
         if self.failure == "offline":
             raise ConnectionError
+        allowed = schema["$defs"]["AuditProcedure"]["properties"]["framework_alignment"].get("enum")
+        alignment = allowed[1] if allowed else "COSO control activities"
+        if self.failure == "bad_objective":
+            alignment = "APO99"
         reference = re.search(r"(L\d+) [^\\]*" + re.escape(SOURCE), messages[1]["content"])[1]
         return json.dumps({
             "summary": "Weekly payroll export",
@@ -78,7 +82,7 @@ class RecordingModel:
                 "required_evidence": "Nimbus export and approval logs",
                 "expected_condition": "Different IDs for preparation and approval",
                 "recommendation": "Require approval by another payroll officer if confirmed",
-                "framework_alignment": "COSO control activities",
+                "framework_alignment": alignment,
             }],
         })
 
@@ -183,6 +187,13 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
     if guidance:
         assert f'value="{focus}" selected' in result.text
         assert "Selected audit focus:" in instructions and guidance in instructions
+        allowed = model.calls[0][1]["$defs"]["AuditProcedure"]["properties"]["framework_alignment"]["enum"]
+        assert allowed == (["", "DSS05", "BAI06", "DSS04"] if focus == "dbms" else
+                           ["", "BAI02", "BAI03", "BAI06", "BAI07"])
+        assert "Suggested COBIT 2019 objective" in result.text
+        model.failure = "bad_objective"
+        rejected = client.post(url, data={"audit_focus": focus})
+        assert rejected.status_code == 502 and "Saved as" not in rejected.text
     else:
         assert "Selected audit focus:" not in instructions
     draft = re.search(r'href="(/drafts)#draft-(\d+)"', result.text)
@@ -216,6 +227,8 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
     assert "attachment" in report.headers["Content-Disposition"]
     assert "Nimbus export and approval logs" in report.text
     assert f"<title>Preliminary {heading} report</title>" in report.text
+    if guidance:
+        assert "Suggested COBIT 2019 objective" in report.text
     assert "<summary>Procedure flow</summary>" not in report.text
 
 

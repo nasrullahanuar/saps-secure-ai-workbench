@@ -13,6 +13,14 @@ Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 RiskLevel = Literal["High", "Medium", "Low"]
 MAX_AUDIT_BYTES = 44000
 AuditFocus = Literal["general", "dbms", "sdlc"]
+COBIT_OBJECTIVES = {
+    "BAI02": "Managed Requirements Definition",
+    "BAI03": "Managed Solutions Identification and Build",
+    "BAI06": "Managed IT Changes",
+    "BAI07": "Managed IT Change Acceptance and Transitioning",
+    "DSS04": "Managed Continuity",
+    "DSS05": "Managed Security Services",
+}
 
 
 @dataclass(frozen=True)
@@ -20,6 +28,7 @@ class AuditProfile:
     title: str
     draft_type: str
     guidance: str = ""
+    objectives: tuple[str, ...] = ()
 
 
 AUDIT_PROFILES: dict[AuditFocus, AuditProfile] = {
@@ -33,6 +42,7 @@ AUDIT_PROFILES: dict[AuditFocus, AuditProfile] = {
         "Compare authorized, redacted exports and documented records against policy. Use read-only "
         "inspection and reconciliation. Missing logs, approvals or restore records are evidence gaps. "
         "Avoid proposing direct database access, intrusive tests or production changes.",
+        ("DSS05", "BAI06", "DSS04"),
     ),
     "sdlc": AuditProfile(
         "Software development life cycle (SDLC) audit",
@@ -42,6 +52,7 @@ AUDIT_PROFILES: dict[AuditFocus, AuditProfile] = {
         "separation of duties and environments, deployment approval, and rollback readiness. "
         "Compare dated artifacts for the same release or change. Request missing approvals, evidence of "
         "testing or release records as evidence gaps. Review artifacts without executing code or changing systems.",
+        ("BAI02", "BAI03", "BAI06", "BAI07"),
     ),
 }
 AUDIT_REPORT_TYPES = {profile.draft_type: profile for profile in AUDIT_PROFILES.values()}
@@ -105,7 +116,9 @@ For each procedure specify the objective, at least two ordered actionable test s
 obtain, the pass condition, and conditional corrective action. Name the population, period,
 selection rationale and how to record exceptions when applicable. Use inspection, observation,
 inquiry, reperformance, sampling, reconciliation or read-only CAATTs where appropriate.
-Reference ISACA IT Audit and Assurance Standards, COBIT 2019, ISO/IEC 27001 or the COSO Internal
+Use ISACA ITAF planning, evidence and reporting principles to structure the work. Distinguish the
+engagement criterion and evidence from any suggested framework mapping. Reference ISACA IT
+Audit and Assurance Standards, COBIT 2019, ISO/IEC 27001 or the COSO Internal
 Control Framework only at framework/topic level where relevant. For a financial statement audit
 scenario, use Malaysia-adopted ISA topics only as planning context where relevant: audit
 documentation (ISA 230), risk assessment (ISA 315) and audit evidence (ISA 500).
@@ -126,8 +139,16 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
     lines = {f"L{number}": line for number, line in enumerate(content.splitlines(), 1) if line.strip()}
     numbered_text = "\n".join(f"{label} {line}" for label, line in lines.items())
     source = wrap_untrusted_source("uploaded-document", numbered_text)
-    guidance = AUDIT_PROFILES[focus].guidance
-    instructions = f"{AUDITOR_PROMPT}\nSelected audit focus: {guidance}" if guidance else AUDITOR_PROMPT
+    profile = AUDIT_PROFILES[focus]
+    instructions = AUDITOR_PROMPT
+    if profile.guidance:
+        objectives = ", ".join(f"{code} ({COBIT_OBJECTIVES[code]})" for code in profile.objectives)
+        instructions += (
+            f"\nSelected audit focus: {profile.guidance}\n"
+            f"For framework_alignment return only the relevant COBIT 2019 objective code from {objectives}. "
+            "Use an empty string when the evidence and proposed procedure do not support a mapping. "
+            "A mapping suggests review context and does not establish a compliance result."
+        )
     messages = [
         {"role": "system", "content": instructions},
         {"role": "user", "content": source},
@@ -138,7 +159,14 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
     }
     if len(lines) <= 100:
         reference_schema["enum"] = list(lines)
-    schema["$defs"]["AuditProcedure"]["properties"]["source_excerpt"] = reference_schema
+    procedure_properties = schema["$defs"]["AuditProcedure"]["properties"]
+    procedure_properties["source_excerpt"] = reference_schema
+    if profile.objectives:
+        procedure_properties["framework_alignment"] = {
+            "type": "string",
+            "enum": ["", *profile.objectives],
+            "description": "An applicable COBIT 2019 objective code, or an empty string",
+        }
     response = ollama.structured_chat(messages, schema)
     try:
         report = AuditReport.model_validate_json(response)
@@ -146,6 +174,8 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
             reference = procedure.source_excerpt
             if reference not in lines:
                 raise InvalidAuditReport("A proposed procedure lacks a matching document line.")
+            if profile.objectives and procedure.framework_alignment not in ("", *profile.objectives):
+                raise InvalidAuditReport("A proposed procedure identifies an unsupported COBIT objective.")
             procedure.source_excerpt = lines[reference].strip()
         return AuditReport.model_validate(redact_report_values(report.model_dump()))
     except ValidationError as exc:

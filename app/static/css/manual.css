@@ -10,7 +10,7 @@
 .manual-page .main-content { width: 100%; }
 .manual { width: 100%; min-width: 0; font-size: 1rem; }
 .manual > * + * { margin-top: var(--space-5); }
-.manual section[id] { scroll-margin-top: 6rem; }
+.manual :is(section, h3)[id] { scroll-margin-top: 6rem; }
 .manual h2 { margin: 0 0 var(--space-3); }
 .manual h3 { margin: var(--space-5) 0 var(--space-2); }
 .manual li + li { margin-top: var(--space-2); }

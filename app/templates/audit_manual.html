@@ -3,6 +3,15 @@
 {% block document_title %}Audit Task Guide | SAPS Secure AI Workbench{% endblock %}
 {% block body_class %}manual-page{% endblock %}
 {% block topbar_title %}Profile / Audit Task Guide{% endblock %}
+{% macro scenario(title, objective, observation, evidence, steps, result) %}
+  <details class="manual-disclosure">
+    <summary>{{ title }} &middot; {{ objective }}</summary>
+    <p><strong>Scenario.</strong> {{ observation }}</p>
+    <p><strong>Evidence to obtain.</strong> {{ evidence }}</p>
+    {{ flow(steps, title ~ " audit procedure") }}
+    <p><strong>Expected condition and decision.</strong> {{ result }}</p>
+  </details>
+{% endmacro %}
 {% block content %}
 <div class="manual">
   <header class="page-heading"><div><h1>Audit Task Guide</h1>
@@ -10,12 +19,36 @@
     <a class="btn btn-secondary" href="/profile/manual#how-ai-works">How the AI works</a>
   </header>
   <nav class="manual-nav" aria-label="Audit task contents">
-    <a href="#plan-procedures">Generate procedures</a><a href="#specialized-audits">DBMS and SDLC audits</a><a href="#risk-note">Ledger risk note</a><a href="#audit-review">Review and approval</a>
+    <a href="#choose-task">Choose a task</a><a href="#plan-procedures">General IT audit</a><a href="#dbms-audit">DBMS audit</a>
+    <a href="#sdlc-audit">SDLC audit</a><a href="#risk-note">Ledger risk note</a><a href="#audit-review">Review and approval</a><a href="#frameworks">Standards</a>
   </nav>
+
+  <section class="card card-body" id="choose-task">
+    <h2>Choose the right audit task</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Audit task selector">
+      <table class="data-table">
+        <thead><tr><th scope="col">Question</th><th scope="col">What to choose</th><th scope="col">Sample input</th></tr></thead>
+        <tbody>
+          <tr><td>How do I test a departmental system control?</td><td><a href="#plan-procedures">General information systems audit</a></td><td><a href="/profile/manual/audit/samples/demo_hr_leaver_audit.txt">HR leaver working paper</a></td></tr>
+          <tr><td>Are database privileges, changes, logs or recovery controlled?</td><td><a href="#dbms-audit">DBMS audit</a></td><td><a href="/profile/manual/audit/samples/demo_dbms_audit.txt">DBMS operations paper</a> or <a href="/profile/manual/audit/samples/demo_dbms_change_audit.txt">DBMS change paper</a></td></tr>
+          <tr><td>Can I trace a release through approval, development and testing?</td><td><a href="#sdlc-audit">SDLC audit</a></td><td><a href="/profile/manual/audit/samples/demo_sdlc_audit.txt">Release evidence paper</a> or <a href="/profile/manual/audit/samples/demo_sdlc_traceability_audit.txt">Requirements traceability paper</a></td></tr>
+          <tr><td>Which ledger lines need follow-up?</td><td><a href="#risk-note">Audit exception risk note</a></td><td><a href="/profile/manual/audit/samples/demo_audit_walkthrough.csv">Ledger walkthrough CSV</a></td></tr>
+        </tbody>
+      </table>
+    </div>
+    <h3>Use the workbench from planning to review</h3>
+    {{ flow([
+      ("Plan", "Define the process, period, population, risk, and policy or control criteria before choosing a working paper."),
+      ("Upload", "Select the assigned Audit engagement and upload a synthetic sample. Check the extracted and redacted text."),
+      ("Generate", "Open the paper in System Audit AI, choose the audit focus and generate procedures. Use the separate risk-note workflow for a ledger CSV."),
+      ("Perform and document", "Use the proposal to plan your test. Inspect the authorized evidence, record the sample and work performed, and distinguish an exception from an evidence gap."),
+      ("Submit and review", "Submit the supported draft from My Drafts. The assigned partner reviews the version and records a decision.")
+    ], "Audit workflow from planning through review") }}
+  </section>
 
   <section class="card card-body" id="plan-procedures">
     <h2>Generate preliminary audit procedures</h2>
-    <p>Use this task when you need an audit plan from one authorized working paper. From <strong>System Audit AI</strong>, open the paper and select <strong>Generate Audit Procedures</strong>. The input limit is 44,000 UTF-8 bytes of extracted text.</p>
+    <p>Select <strong>General information systems audit</strong> for an audit plan based on one authorized working paper. From <strong>System Audit AI</strong>, open the paper and select <strong>Generate Audit Procedures</strong>. The input limit for each focus is 44,000 UTF-8 bytes of extracted text.</p>
     <h3>Scenario: Quarterly access review</h3>
     <p>A fictional access register says a supervisor reviews accounts each quarter. The register shows one review marked pending and contains no sign-off record for that item.</p>
     {{ flow([
@@ -25,30 +58,80 @@
       ("Assess the evidence", "If a timely sign-off covers the account, record the evidence and mark the sampled control condition met. If sign-off is missing, document an exception or evidence gap and ask for alternative support."),
       ("Review and submit", "Check the objective, risk rationale, evidence request, expected control condition and recommendation. Submit from My Drafts after checking that the evidence supports the wording.")
     ], "Preliminary audit procedure diagram") }}
+    {{ scenario("HR leaver access", "Access lifecycle",
+      "The synthetic HR record shows a departure on 15 September and the payroll snapshot lists the account as enabled on 30 September.",
+      "HR leaver population, offboarding policy, access snapshot, disable history and documented exceptions.", [
+        ("Define the sample", "Use the September leaver population and record the reason for selecting the account."),
+        ("Compare records", "Match IDs and dates across the HR record, account export and disable history. Confirm whether the policy permits any documented exception."),
+        ("Record the outcome", "Identify the evidence inspected and the remaining uncertainty. Ask the control owner for missing history.")
+      ], "Access was removed by the policy deadline or an approved exception applies. If the evidence is incomplete, record an evidence gap. See the downloadable HR paper above.") }}
   </section>
 
   <section class="card card-body" id="specialized-audits">
     <h2>DBMS and SDLC audits</h2>
     <p>In <strong>System Audit AI</strong>, open an authorized working paper, select its <strong>Audit focus</strong>, then choose <strong>Generate Audit Procedures</strong>. Use the matching synthetic file from the repository’s <code>demo_uploads</code> folder to practice.</p>
 
-    <h3>DBMS audit &middot; Access, logging, changes and recovery</h3>
-    <p>Use <code>demo_dbms_audit.txt</code>. Suitable evidence includes redacted privilege exports, change-approval records, log review registers and backup or restore evidence.</p>
-    {{ flow([
-      ("Choose DBMS audit", "Use the working paper for the database, period and controls under review."),
-      ("Read the cited observation", "The example records successful backup jobs but has no dated restore exercise result."),
-      ("Request and compare evidence", "Obtain the restore exercise record and compare its timing and outcome against the documented recovery policy. Review archived records without connecting to the database."),
-      ("Document the result", "Record a supported exception only after testing. If the restore record is unavailable, record an evidence gap, the affected period and the follow-up needed.")
-    ], "DBMS audit procedure flow") }}
+    <h3 id="dbms-audit">DBMS audit</h3>
+    <p>Use the operations sample for access, log review and recovery. Use the change sample to compare approval and implementation timing. Identify the database, period, policy and report source in your working paper.</p>
+    {{ scenario("Privileged access review", "DSS05",
+      "In the operations sample, a privileged account appears in the quarter-end export with its review marked pending.",
+      "Role inventory, role-owner approval, quarterly review register and approved exceptions.", [
+        ("Reconcile the population", "Match privileged accounts in the export to the inventory and confirm the export date and scope."),
+        ("Inspect selected approvals", "For the sample, compare the actual role with authorized privileges and the latest signed access review."),
+        ("Record exceptions", "Distinguish access that exceeds approval from a missing review record. Request follow-up for unsupported items.")
+      ], "The selected assignment is authorized and reviewed by the policy deadline, or an approved exception is documented.") }}
+    {{ scenario("Database audit-log review", "DSS05",
+      "The operations sample contains a review entry on 22 September but no entry for the following week.",
+      "Log coverage summary, review schedule, dated sign-offs and follow-up tickets.", [
+        ("Confirm coverage", "Check that the log summary covers the database, event category and period tested."),
+        ("Compare with the schedule", "Match each selected week to the recorded sign-off, reviewer and any follow-up."),
+        ("Follow up on gaps", "Request the missing week’s records and determine whether the evidence supports an exception.")
+      ], "The designated reviewer completed each selected review within the policy interval and documented follow-up.") }}
+    {{ scenario("Backup and restore evidence", "DSS04",
+      "The operations sample records successful backup jobs but contains no dated restore exercise result.",
+      "Backup summaries, restore exercise record, recovery policy and approved recovery objectives.", [
+        ("Check backup coverage", "Compare selected job records with database scope and the expected backup schedule."),
+        ("Inspect restore evidence", "Check when the exercise ran, what data was recovered and how integrity and recovery timing were verified."),
+        ("Record the conclusion", "Record the backups and restore evidence separately. Request the restore result if it is missing.")
+      ], "The exercise covers the required database and period and meets the documented recovery criteria.") }}
+    {{ scenario("Database change approval", "BAI06",
+      "The change sample records deployment at 09:00 and approval at 14:00 for the same change.",
+      "Database change population, approval and deployment timestamps, emergency approvals, and the change policy.", [
+        ("Match and date the records", "Join the deployment and approval evidence by change ID. Confirm their date, time zone and scope."),
+        ("Test the authorization", "Compare the sequence against the routine or emergency change policy and inspect any exception authorization."),
+        ("Document the result", "If the records are reliable and no valid policy exception applies, record the late approval as an exception.")
+      ], "Routine deployment follows approval, or the approved emergency process and evidence support the change.") }}
 
-    <h3>SDLC audit &middot; Requirements, testing and release approval</h3>
-    <p>Use <code>demo_sdlc_audit.txt</code>. Suitable evidence includes approved requirements, change tickets, code review records, test results, user acceptance and deployment records.</p>
-    {{ flow([
-      ("Choose SDLC audit", "Identify the release and period and use the working paper for that release."),
-      ("Read the cited observation", "The example release pack records a test summary but contains no user acceptance sign-off."),
-      ("Trace the release evidence", "Follow one change from its approved requirement through review, test results, user acceptance, and deployment approval. Compare the dates and role separation with the release policy."),
-      ("Document the result", "If acceptable evidence supports the sequence, record the procedure and result. Otherwise request the missing record or document a supported exception.")
-    ], "SDLC audit procedure flow") }}
-    <p>Ollama drafts proposed procedures from the working paper. Staff perform the checks on authorized evidence and submit the draft through the existing independent review flow. Use ISA 230, ISA 315 and ISA 500 as relevant in a financial statement audit. Verify the engagement’s criteria separately.</p>
+    <h3 id="sdlc-audit">SDLC audit</h3>
+    <p>Use the traceability sample for requirements and build evidence. Use the release sample for user acceptance and transition. Confirm that all artifacts refer to the same change and release candidate.</p>
+    {{ scenario("Requirements traceability", "BAI02",
+      "The traceability sample has an approved requirement and a change ticket, but no explicit acceptance result for the requested feature.",
+      "Approved requirements, acceptance criteria, change records and a traceability matrix or equivalent.", [
+        ("Select a requirement", "Record the requirement version, release and sample rationale."),
+        ("Follow the trace", "Connect the approved requirement to its acceptance criterion and implementation change."),
+        ("Check evidence coverage", "Identify any missing links and ask for the result that addresses the criterion.")
+      ], "Each sampled requirement has documented approval and a traceable, testable acceptance criterion.") }}
+    {{ scenario("Build and test evidence", "BAI03",
+      "The traceability sample shows a successful CI run without a test result that identifies the approval receipt feature.",
+      "Release candidate ID, independent review record, test cases, outcomes and unresolved defect decisions.", [
+        ("Confirm the build", "Match the build ID in the test and deployment records."),
+        ("Inspect test coverage", "Check whether the selected criterion has an associated test case and recorded outcome for that build."),
+        ("Document limitations", "Record the generic build result and the missing criterion-specific record as separate observations.")
+      ], "The released build has traceable verification for the selected criterion and documented disposition of relevant failures.") }}
+    {{ scenario("Release change authorization", "BAI06",
+      "The release sample shows an approval dated before deployment. Audit still needs to confirm who approved which release.",
+      "Change ticket, role assignments, approval identity, deployment record and the release policy.", [
+        ("Link the release records", "Match the release identifier and deployment environment across the ticket and deployment record."),
+        ("Check authority and timing", "Confirm the approver was authorized, independent where required, and approved the same release before deployment."),
+        ("Record the outcome", "Document evidence for a supported pass or follow up on ambiguous approval or role assignments.")
+      ], "The correct release received timely authorization from the required approver and role separation was met.") }}
+    {{ scenario("User acceptance and rollback", "BAI07",
+      "The release sample contains a test summary and rollback plan, but no user sign-off or dated rollback rehearsal result.",
+      "Acceptance criteria, sign-off, transition checklist, rollback plan and any policy-required rehearsal result.", [
+        ("Check acceptance", "Match user acceptance evidence to the released build and check that the signer and date satisfy policy."),
+        ("Inspect transition readiness", "Compare the rollback plan with policy and check for any required rehearsal record."),
+        ("Document the result", "Record each missing record separately and request follow-up before concluding the control failed.")
+      ], "User acceptance and transition readiness are documented for the released build in line with the approved policy.") }}
   </section>
 
   <section class="card card-body" id="risk-note">
@@ -57,7 +140,7 @@
 
     <details class="manual-disclosure" open>
       <summary>Weekend posting</summary>
-      <p>A fictional ledger shows a posting on Saturday, 5 December 2026.</p>
+      <p>The sample ledger shows <code>SYN-1002</code>, an RM 875 posting dated Saturday, 10 October 2026.</p>
       {{ flow([
         ("Confirm the flag", "Check that the source date is the posting date and falls on Saturday or Sunday under the lab rule."),
         ("Check the business context", "Compare the posting with the batch schedule, invoice date and approval evidence. A scheduled batch can explain a weekend entry."),
@@ -67,7 +150,7 @@
 
     <details class="manual-disclosure">
       <summary>Round amount</summary>
-      <p>A fictional ledger records an RM 2,000 entry.</p>
+      <p>The sample ledger records an RM 10,000 entry under <code>SYN-1003</code>.</p>
       {{ flow([
         ("Confirm the flag", "The lab checks non-zero multiples of RM 1,000. Confirm the amount and currency against the ledger line."),
         ("Verify supporting evidence", "Compare the entry with the invoice, approved purchase and posting description. Check whether the amount is expected for this transaction."),
@@ -77,21 +160,32 @@
 
     <details class="manual-disclosure">
       <summary>Possible duplicate</summary>
-      <p>Two fictional ledger rows match on all fields except transaction ID.</p>
+      <p>The sample repeats the RM 3,200 entry with reference <code>TRAINING-INV-004</code>. The comparison ignores transaction ID and retains both row references.</p>
       {{ flow([
-        ("Confirm both source rows", "Compare the full rows, keep both references and verify that the only differing field is the transaction ID."),
+        ("Confirm both source rows", "Compare the full rows, keep both references and note which fields match independently of the transaction ID."),
         ("Trace the underlying records", "Compare invoice references, payment evidence and reversals. Check whether the entries represent distinct transactions or a correction."),
         ("Record the result", "Document separately supported entries. If both postings trace to the same obligation, flag them for investigation and identify which evidence still needs checking.")
       ], "Possible duplicate diagram") }}
     </details>
     <p>Check every flag against the original source. The lab uses fixed rules and recognizes selected ledger formats, so coverage depends on the input.</p>
+    <p><a href="/profile/manual/audit/samples/demo_audit_walkthrough.csv">Download the ledger walkthrough CSV</a>. Record the columns, period, row references and any records excluded from your test. Investigate each rule hit using corroborating evidence before reporting an exception.</p>
+  </section>
+  <section class="card card-body" id="frameworks">
+    <h2>Standards, criteria and evidence</h2>
+    <dl>
+      <dt>ISACA IT Audit Framework (ITAF), 5th Edition</dt><dd>Use it as a reference for engagement planning, evidence and reporting. Record the scope, criteria, procedures performed, sufficient and appropriate evidence, and any scope limits.</dd>
+      <dt>COBIT 2019</dt><dd>Use the suggested objective code to organize a control test. Establish the actual criterion from the applicable policy or framework provision before concluding. The app validates that suggested codes belong to the selected focus. You still assess the relevance of each mapping.</dd>
+      <dt>NIST SP 800-53 Rev. 5 and SP 800-53A Rev. 5</dt><dd>If adopted for the engagement, use the control catalog and assessment guidance as additional references. For DBMS work, consider Access Control, Audit and Accountability, Configuration Management, and Contingency Planning.</dd>
+      <dt>Malaysian Approved Standards on Auditing</dt><dd>Where the IT work supports a financial statement audit, consider ISA 230 for documentation, ISA 315 for identifying and assessing risk, and ISA 500 for evaluating evidence. Confirm the applicable edition and requirements with the engagement team.</dd>
+    </dl>
+    <p>Separate the recorded condition, criterion, evidence and effect in each finding. An unsupported claim stays an evidence gap pending clarification. The project README lists the publisher references.</p>
   </section>
 
   <section class="card card-body" id="audit-review">
     <h2>Review, revise and release</h2>
     {{ flow([
-      ("Staff checks and submits", "Open My Drafts, confirm scope and citations, then submit to capture the review version."),
-      ("Partner starts independent review", "Open Approvals, start review and compare the submitted claims with the cited source excerpts."),
+      ("Staff checks and submits", "Open My Drafts. Record your criteria, population, selected items, dates, procedures performed, evidence and outcomes. Confirm the citations and submit to capture the review version."),
+      ("Partner starts independent review", "Open Approvals and start review. Consider the applicable criteria, evidence sufficiency, scope limits and whether each conclusion follows from the recorded work."),
       ("Approve or return for revision", "Approval releases that version for authorized viewing and export. Rejection records comments and sends the preparer back to My Drafts to revise and resubmit.")
     ], "Audit review and release diagram") }}
   </section>

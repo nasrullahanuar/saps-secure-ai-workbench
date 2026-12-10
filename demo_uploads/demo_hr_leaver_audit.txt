@@ -1,0 +1,6 @@
+FICTIONAL WORKING PAPER | Nimbus Training Payroll | September 2026
+Scope: account removal for staff who left between 1 and 30 September.
+HR exit record EXIT-DEMO-07 records 15 September as the last working day for EMP-DEMO-07.
+The payroll access snapshot dated 30 September lists EMP-DEMO-07 as enabled.
+The offboarding policy says access must be removed by the end of the last working day unless an authorized exception is documented.
+This working paper includes no account deactivation history and no approved exception for EMP-DEMO-07.

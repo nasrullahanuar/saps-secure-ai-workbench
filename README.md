@@ -18,6 +18,8 @@ Open **Profile → User Manual** for task instructions and embedded workflow dia
 
 The lab supports source-based journal proposals, evidence review and versioned approval for synthetic exercises. The applicable reporting framework and period determine recognition, measurement, classification and disclosure. An in-app approval records an internal decision for the submitted version. Consult the authoritative editions for a real engagement. [MASB reporting frameworks](https://www.parlimen.gov.my/ipms/eps/2025-08-26/ST.137.2025%20-%20ST137.2025.pdf#page=57) · [MIA Malaysian Approved Standards on Auditing](https://mia.org.my/storage/2022/04/MIA_Malaysian_Approved_Standards_on_Auditing_Part_1.pdf) · [IAASB standards and pronouncements](https://www.iaasb.org/standards-pronouncements)
 
+Use ISACA ITAF for IT audit planning, performance and reporting context. Specialized reports use selected COBIT 2019 objectives for database controls and release governance. The guide also identifies relevant NIST control and assessment guidance where adopted by the engagement. [ISACA ITAF 5th Edition](https://www.isaca.org/store2/product/WITAF-C?category=shop-all) · [ISACA COBIT continuity and security objectives](https://www.isaca.org/resources/news-and-trends/industry-news/2020/evaluating-business-service-continuity-and-availability-using-cobit-2019) · [ISACA COBIT DevOps objectives](https://www.isaca.org/resources/news-and-trends/industry-news/2022/maximizing-the-benefits-of-devops-using-cobit) · [NIST SP 800-53 Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/r5/upd1/final) · [NIST SP 800-53A Rev. 5](https://csrc.nist.gov/pubs/sp/800/53/a/r5/final)
+
 ### Release maintenance
 
 Update `app/templates/user_manual.html` and the affected task guide alongside user-visible changes, and `app/templates/system_documentation.html` alongside technical changes. For runtime changes, increment `project.version` in `pyproject.toml` and prepend a dated entry with the same version to `app/releases.toml`. After staging, run `python -m scripts.check_release --base HEAD`. CI checks the same requirements against the comparison branch. Set `SAPS_BUILD_REVISION` to the full Git commit at deployment to display its short identifier on the version page.
@@ -187,6 +189,9 @@ All business access is scoped to the matching active client and service-line ass
 | Audit | [Audit walkthrough CSV](demo_uploads/demo_audit_walkthrough.csv) | Weekend and round-amount activity, duplicates, controls and preliminary procedures |
 | Audit | [DBMS working paper](demo_uploads/demo_dbms_audit.txt) | Privileged access, database change approval, log review and recoverability |
 | Audit | [SDLC working paper](demo_uploads/demo_sdlc_audit.txt) | Trace a release from approved requirements through review, testing, user acceptance and deployment |
+| Audit | [HR leaver working paper](demo_uploads/demo_hr_leaver_audit.txt) | Inspect offboarding and retained system access |
+| Audit | [DBMS change working paper](demo_uploads/demo_dbms_change_audit.txt) | Compare authorization with implementation records |
+| Audit | [SDLC traceability working paper](demo_uploads/demo_sdlc_traceability_audit.txt) | Trace an approved requirement to release-specific evidence |
 | Accounting | `data/documents/client_B/accounting/synthetic_invoice.txt` | Cited extraction of subtotal, tax, and total |
 | Accounting | Synthetic invoice and ledger CSVs using the columns below | Duplicate and reconciliation checks |
 | CoSec | `data/documents/client_C/cosec/synthetic_minutes.txt` | Draft resolution, source-stated training reminder, and verification questions |

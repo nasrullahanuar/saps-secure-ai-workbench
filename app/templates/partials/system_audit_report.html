@@ -45,7 +45,11 @@
             <ol>{% for step in row.steps %}<li>{{ step }}</li>{% endfor %}</ol>
             {% endif %}
             <strong>Expected control condition</strong><p>{{ row.expected_condition }}</p>
-            {% if row.framework_alignment %}<strong>Framework alignment</strong><p>{{ row.framework_alignment }}</p>{% endif %}
+            {% if audit_profile and row.framework_alignment in audit_profile.objectives %}
+            <strong>Suggested COBIT 2019 objective</strong><p>{{ row.framework_alignment }} &middot; {{ cobit_objectives[row.framework_alignment] }}</p>
+            {% elif row.framework_alignment %}
+            <strong>Framework note</strong><p>{{ row.framework_alignment }}</p>
+            {% endif %}
           </td>
           <td>{{ row.required_evidence }}</td>
           <td>{{ row.recommendation }}</td>

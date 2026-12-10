@@ -1,0 +1,7 @@
+FICTIONAL WORKING PAPER | Orchard Training Portal | Release DEMO-R22
+Scope: requirements, review and verification for the October training release.
+Requirement REQ-DEMO-18 specifies an approval receipt. The project register shows the requirement was approved on 2 October.
+Change CHG-DEMO-55 links to REQ-DEMO-18 and code review CR-DEMO-09. The review records an independent approver.
+The CI run for build BUILD-DEMO-22 shows a general pass. The supplied results do not identify any test for the approval receipt.
+The production deployment record identifies BUILD-DEMO-22 as the released build.
+The fictional policy requires each approved requirement to trace to an acceptance criterion and a recorded verification result for the release candidate.

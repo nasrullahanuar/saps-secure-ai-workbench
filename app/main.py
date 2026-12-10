@@ -21,7 +21,7 @@ from app.egress_guard import install_egress_guard
 install_egress_guard()
 
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import and_, func, select
@@ -61,7 +61,7 @@ from app.report_workflow import (
 )
 from app.scanner import scan_text
 from app.system_audit import (
-    AUDIT_PROFILES, AUDIT_REPORT_TYPES, MAX_AUDIT_BYTES, AuditFocus, AuditReport,
+    AUDIT_PROFILES, AUDIT_REPORT_TYPES, COBIT_OBJECTIVES, MAX_AUDIT_BYTES, AuditFocus, AuditReport,
     InvalidAuditReport, analyze_document,
 )
 from app.vector_store import ChromaVectorStore
@@ -70,6 +70,11 @@ from app.web_security import add_web_security
 from app.workflow_policy import MODULE_SERVICES, MODULES, WORKFLOWS, cited_references, valid_cited_claim_lines
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
+AUDIT_SAMPLES = frozenset({
+    "demo_audit_walkthrough.csv", "demo_hr_leaver_audit.txt",
+    "demo_dbms_audit.txt", "demo_dbms_change_audit.txt",
+    "demo_sdlc_audit.txt", "demo_sdlc_traceability_audit.txt",
+})
 MAX_UPLOAD_BYTES = 1_048_576
 
 
@@ -111,6 +116,7 @@ def create_app(
     templates.env.globals["app_version"] = VERSION
     templates.env.globals["audit_profiles"] = AUDIT_PROFILES
     templates.env.globals["audit_report_types"] = AUDIT_REPORT_TYPES
+    templates.env.globals["cobit_objectives"] = COBIT_OBJECTIVES
     def is_loopback(host: str | None) -> bool:
         try:
             return ip_address(host).is_loopback
@@ -348,6 +354,15 @@ def create_app(
     @application.get("/profile/manual/audit", response_class=HTMLResponse)
     def audit_manual(request: Request, user: User = Depends(require_user)):
         return templates.TemplateResponse(request, "audit_manual.html", {"user": user})
+
+    @application.get("/profile/manual/audit/samples/{filename}", response_class=FileResponse)
+    def audit_sample(filename: str, user: User = Depends(require_user)):
+        if filename not in AUDIT_SAMPLES:
+            raise HTTPException(status_code=404, detail="Audit sample not found")
+        sample = TEMPLATES_DIR.parent.parent / "demo_uploads" / filename
+        if not sample.is_file():
+            raise HTTPException(status_code=404, detail="Audit sample not found")
+        return FileResponse(sample, filename=filename)
 
     @application.get("/admin/system-documentation", response_class=HTMLResponse)
     def system_documentation(request: Request, user: User = Depends(require_it)):

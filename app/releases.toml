@@ -1,4 +1,14 @@
 [[releases]]
+version = "0.5.0"
+date = 2026-12-10
+title = "Framework-guided audit procedures and scenario library"
+changes = [
+  "Constrained specialized audit suggestions to relevant COBIT 2019 objective codes and documented the ITAF audit process.",
+  "Added audit task navigation, downloadable working papers and detailed DBMS, SDLC, HR and ledger walkthroughs.",
+  "Documented technical validation, evidence expectations, and supplementary Malaysian and NIST references.",
+]
+
+[[releases]]
 version = "0.4.0"
 date = 2026-12-10
 title = "DBMS and SDLC audit workflows"
