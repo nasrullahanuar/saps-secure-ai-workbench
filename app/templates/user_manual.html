@@ -12,7 +12,7 @@
 
   <nav class="manual-nav" aria-label="Manual contents">
     <a href="#overview">Workflow diagram</a><a href="#start">Get started</a><a href="#staff">Staff workflows</a><a href="#review">Partner review</a>
-    <a href="#admin">IT administration</a><a href="#troubleshoot">Troubleshooting</a>
+    <a href="#how-ai-works">How the AI works</a><a href="#admin">IT administration</a><a href="#troubleshoot">Troubleshooting</a>
   </nav>
 
   <section class="card card-body" id="overview">
@@ -66,6 +66,52 @@
     <h3>Review Malaysian accounting and auditing context</h3>
     <p>For accounting exercises, establish the entity’s applicable MASB framework (MFRS or MPERS) and reporting period before evaluating a proposed journal. Check recognition, measurement and classification against the applicable requirements and source records. The app produces unposted proposals for review.</p>
     <p>For audit exercises, record the scope and procedures, assess risks, verify source evidence, and keep a record of the reviewer’s decision. These activities illustrate concepts from the Malaysian Approved Standards on Auditing, including ISA 230, ISA 315 and ISA 500. An in-app approval is an internal review of the lab report.</p>
+  </section>
+
+  <section class="card card-body" id="how-ai-works">
+    <h2>How the AI works</h2>
+    <p>Ollama runs models on the workbench host. The workbench decides what evidence to send. Depending on the task, it sends the selected document or retrieves excerpts from the assigned engagement. The model drafts text or structured suggestions from that input. The preparer and reviewer check whether the citations actually support the result.</p>
+    <p><strong>Models configured for this workspace</strong> &middot; General <code>{{ general_model }}</code> &middot; Embeddings <code>{{ embedding_model }}</code> &middot; System Audit <code>{{ audit_model }}</code>. These are the current settings. Record the model tag and app version with your working papers if you need to identify a particular run later.</p>
+
+    {{ flow([
+      ("Choose the task", "Select the engagement and either ask a question or choose a workflow and its source documents."),
+      ("Prepare authorized evidence", "The workbench checks your assignment, reads redacted text and selects the relevant excerpts or numbered lines for that task."),
+      ("Draft or calculate", "Ollama drafts where the task calls for model output. Fixed checks use application rules to calculate flags, balances or matches."),
+      ("Check claims against source", "Open each citation, compare the claim with the underlying record and record missing or contradictory evidence."),
+      ("Submit for independent review", "Record the procedure performed and the evidence obtained. Submit the draft and citations for partner review.")
+    ], "AI workflow and human review diagram") }}
+
+    <h3>What each task does</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="AI tasks and evidence checks">
+      <table class="data-table">
+        <thead><tr><th scope="col">Task</th><th scope="col">What the workbench and Ollama do</th><th scope="col">What you verify</th></tr></thead>
+        <tbody>
+          <tr><th scope="row">Search / Chat</th><td>The embedding model helps find up to five relevant excerpts within the assigned engagement. The general model drafts a cited answer from the retrieved excerpts.</td><td>Open the cited text and check coverage. If retrieval missed a relevant paper, open it directly or refine the question.</td></tr>
+          <tr><th scope="row">System Audit AI</th><td>The audit model reads numbered lines from one redacted working paper and proposes risks, test steps and evidence to obtain. The workbench checks the report structure and resolves each cited line to the source.</td><td>Separate the recorded observation from the potential risk. Verify the cited line and perform the procedure before reaching a conclusion.</td></tr>
+          <tr><th scope="row">Audit exception risk note</th><td>The workbench calculates weekend, round-amount and possible duplicate flags from recognized ledger CSVs. Ollama drafts separate notes from retrieved evidence. Where rules produce flags, the draft labels the calculated checks and model notes separately.</td><td>Trace each flag to its ledger row, check what the rule covers and determine whether supporting records explain it.</td></tr>
+          <tr><th scope="row">Accounting AI and structured checks</th><td>Ollama extracts details and proposes journals from cited excerpts. The workbench checks debit and credit amounts. The separate structured check matches eligible invoice and ledger rows using fixed rules.</td><td>Reconcile the source totals, verify the account classification and assess recognition and measurement under the applicable MFRS or MPERS framework. Proposals stay unposted.</td></tr>
+          <tr><th scope="row">CoSec AI and Compliance Calendar</th><td>Ollama drafts from the selected corporate documents. The calendar tracks recorded dates, assignments and completion. Dates for source-based tasks come from the document text.</td><td>Confirm the quoted decision, source date and supporting record. Independently verify statutory applicability and deadlines before entry.</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Worked example: HR leaver access review</h3>
+    <p>Use <strong>System Audit AI</strong> in an assigned Audit engagement. A fictional HR register says <code>EMP-DEMO-07</code> left on 15 September. The same working paper records their system account as enabled on 30 September and shows no approved exception.</p>
+    {{ flow([
+      ("Run the task", "Upload the synthetic working paper, open it, and choose Generate Audit Procedures. Compare the cited line with the redacted source."),
+      ("Read the AI proposal", "Example proposed risk: a departed user may retain access. Example procedure: match the HR exit record to account status, deactivation history and any approved exception."),
+      ("Perform the evidence check", "Obtain the leaver population for the period, the account export or change log, and the offboarding policy. Record the sample rationale and compare actual disable dates with the policy deadline."),
+      ("Record your conclusion", "If evidence confirms late removal, record the exception and the supporting records. If adequate evidence is missing, document the gap and request follow-up."),
+      ("Submit the reviewed draft", "Record the preparer, date, evidence and conclusion. Submit the report for independent review in Approvals.")
+    ], "HR leaver access audit example") }}
+
+    <h3>Malaysian auditing standards in the review</h3>
+    <ul>
+      <li><strong>ISA 315 (Revised 2019), risk identification and assessment.</strong> In a financial statement audit, consider how the access weakness could affect financial reporting and assess the relevant risk in the context of the entity and its controls.</li>
+      <li><strong>ISA 500, audit evidence.</strong> Evaluate the relevance and reliability of the source records and whether the evidence obtained is sufficient and appropriate. A model citation locates an excerpt for that evaluation.</li>
+      <li><strong>ISA 230, audit documentation.</strong> Record the procedure actually performed, timing, sample, results, evidence references and conclusion. Keep the preparer and reviewer details with the version under review.</li>
+    </ul>
+    <p>This is a training example using concepts from the Malaysian Approved Standards on Auditing. The audit team determines which requirements apply to its engagement and remains responsible for the evidence and conclusion. <a href="/profile/manual/audit#plan-procedures">Open the Audit Task Guide</a>.</p>
   </section>
 
   <section class="card card-body" id="review">

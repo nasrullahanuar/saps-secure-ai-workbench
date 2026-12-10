@@ -104,6 +104,10 @@ def test_profile_manual_access_for_each_role(demo_accounts):
         manual = browser.get("/profile/manual")
         assert manual.status_code == 200 and "<h1>User Manual</h1>" in manual.text
         assert 'aria-label="Report workflow diagram"' in manual.text
+        assert 'aria-label="HR leaver access audit example"' in manual.text
+        assert "Models configured for this workspace" in manual.text
+        assert get_settings().ollama_model in manual.text
+        assert "ISA 315 (Revised 2019)" in manual.text
         assert "Rejected → Revise → Resubmit" in manual.text
         guide = browser.get("/profile/manual/audit")
         assert guide.status_code == 200

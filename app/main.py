@@ -334,7 +334,12 @@ def create_app(
 
     @application.get("/profile/manual", response_class=HTMLResponse)
     def user_manual(request: Request, user: User = Depends(require_user)):
-        return templates.TemplateResponse(request, "user_manual.html", {"user": user})
+        return templates.TemplateResponse(request, "user_manual.html", {
+            "user": user,
+            "general_model": settings.ollama_model,
+            "embedding_model": settings.ollama_embedding_model,
+            "audit_model": settings.ollama_audit_model or settings.ollama_model,
+        })
 
     @application.get("/profile/manual/audit", response_class=HTMLResponse)
     def audit_manual(request: Request, user: User = Depends(require_user)):

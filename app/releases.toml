@@ -1,4 +1,13 @@
 [[releases]]
+version = "0.3.1"
+date = 2026-12-10
+title = "AI task transparency"
+changes = [
+  "Documented AI inputs, rule-based calculations and reviewer checks across workbench tasks.",
+  "Added the configured model tags and an interactive HR leaver access review example mapped to audit standards.",
+]
+
+[[releases]]
 version = "0.3.0"
 date = 2026-12-10
 title = "Workflow guides and release tracking"
