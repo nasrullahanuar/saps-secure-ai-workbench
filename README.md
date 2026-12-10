@@ -43,6 +43,8 @@ If Ollama is not already serving, start it with `ollama serve` in a separate ter
 
 ## Setup
 
+Collaborators can clone the project with `git clone https://github.com/nasrullahanuar/saps-secure-ai-workbench.git` and then run `cd saps-secure-ai-workbench`. Each clone uses its own locally generated credentials, authenticator entries and synthetic workspace. The classroom URL serves the host's workspace for the duration of its tunnel.
+
 Run the commands from the directory that contains `app/` and `scripts/`. The setup blocks are for a fresh installation. In the existing workspace, activate the current virtual environment and use the configured database and credentials.
 
 ### Windows PowerShell
@@ -52,7 +54,6 @@ py -3.12 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-if (-not (Test-Path .env)) { Copy-Item .env.example .env }
 python -m scripts.setup_env
 python -m scripts.generate_synthetic_data
 python -m scripts.seed_demo_users
@@ -68,7 +69,6 @@ python3.11 -m venv .venv
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
-test -f .env || cp .env.example .env
 python -m scripts.setup_env
 python -m scripts.generate_synthetic_data
 python -m scripts.seed_demo_users
