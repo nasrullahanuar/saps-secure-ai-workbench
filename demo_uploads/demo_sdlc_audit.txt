@@ -1,0 +1,8 @@
+FICTIONAL WORKING PAPER | Nimbus Training Portal | Release DEMO-R14
+Scope: approvals and evidence for a September 2026 training release.
+Change ticket CHG-DEMO-24 links approved requirement REQ-DEMO-08 to code review CR-DEMO-22.
+Code review CR-DEMO-22 was approved on 17 September by a reviewer distinct from the recorded preparer.
+The build record shows automated checks completed on 18 September. The release pack has a user acceptance test summary but no sign-off record.
+The deployment register shows a release approval on 19 September and deployment on 20 September.
+The rollback plan appears in the release pack. The pack contains no dated rehearsal result.
+The fictional release policy requires documented user acceptance and separate approval before deployment.

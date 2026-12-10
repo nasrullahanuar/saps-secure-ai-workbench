@@ -164,9 +164,27 @@ def test_scanned_pdf_uses_ocr_and_explains_missing_ocr(tmp_path, monkeypatch):
         assert "requires OCR" in blocked.text
 
 
-def test_report_download_after_independent_approval(tmp_path):
-    client, db_url, client_id, _ = make_client(tmp_path, RecordingModel())
-    result = client.post(audit_url(client, client_id, "txt"))
+@pytest.mark.parametrize(("focus", "heading", "guidance"), [
+    (None, "General information systems audit", None),
+    ("dbms", "Database management system (DBMS) audit", "backup and restore evidence"),
+    ("sdlc", "Software development life cycle (SDLC) audit", "deployment approval"),
+])
+def test_report_download_after_independent_approval(tmp_path, focus, heading, guidance):
+    model = RecordingModel()
+    client, db_url, client_id, _ = make_client(tmp_path, model)
+    url = audit_url(client, client_id, "txt")
+    if focus is None:
+        assert client.post(url, data={"audit_focus": "unsupported"}).status_code == 422
+        assert not model.calls
+    result = client.post(url, data={"audit_focus": focus} if focus else None)
+    assert result.status_code == 200
+    assert f"<h2>Preliminary {heading} report</h2>" in result.text
+    instructions = model.calls[0][0][0]["content"]
+    if guidance:
+        assert f'value="{focus}" selected' in result.text
+        assert "Selected audit focus:" in instructions and guidance in instructions
+    else:
+        assert "Selected audit focus:" not in instructions
     draft = re.search(r'href="(/drafts)#draft-(\d+)"', result.text)
     assert draft
     draft_url = f"{draft[1]}/{draft[2]}"
@@ -188,13 +206,16 @@ def test_report_download_after_independent_approval(tmp_path):
         "username": "demo_reviewer", "password": password, "totp_code": pyotp.TOTP(totp_secret).now(),
     }, follow_redirects=False)
     assert login.status_code == 303
-    assert "Nimbus payroll" in client.get("/approvals").text
+    approvals = client.get("/approvals")
+    assert "Nimbus payroll" in approvals.text
+    assert f"<h2>Preliminary {heading} report</h2>" in approvals.text
     for transition in ["review", "approve"]:
         assert client.post(f"{draft_url}/{transition}", data={"version": 1}, follow_redirects=False).status_code == 303
     report = client.get(draft_url + "/export")
     assert report.status_code == 200
     assert "attachment" in report.headers["Content-Disposition"]
     assert "Nimbus export and approval logs" in report.text
+    assert f"<title>Preliminary {heading} report</title>" in report.text
     assert "<summary>Procedure flow</summary>" not in report.text
 
 

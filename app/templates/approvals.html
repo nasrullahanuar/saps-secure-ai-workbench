@@ -21,6 +21,7 @@
           {% set audit_report = audit_reports[draft.id] %}
           {% set report_is_draft = true %}
           {% set interactive_procedures = true %}
+          {% set audit_profile = audit_report_types[draft.draft_type] %}
           {% include 'partials/system_audit_report.html' %}
         {% elif draft.draft_type == cosec_report_type %}
           {% set cosec_content = version.content %}

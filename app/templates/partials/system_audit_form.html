@@ -1,4 +1,13 @@
 <form method="post" action="/documents/{{ audit_document_id }}/audit?client_id={{ audit_client_id }}&amp;service_line={{ audit_service_line }}" data-upload-form hx-boost="false">
+  <label class="field">
+    <span>Audit focus</span>
+    <select class="select" name="audit_focus" aria-describedby="audit-focus-help">
+      {% for value, profile in audit_profiles.items() %}
+      <option value="{{ value }}" {% if value == audit_focus %}selected{% endif %}>{{ profile.title }}</option>
+      {% endfor %}
+    </select>
+  </label>
+  <p class="field-hint" id="audit-focus-help">Choose DBMS for database controls or SDLC for development and release controls. <a href="/profile/manual/audit#specialized-audits">See sample evidence and procedures</a>.</p>
   <button class="btn btn-primary" type="submit" data-submit-button><span class="spinner" aria-hidden="true"></span>Generate Audit Procedures</button>
   <span hidden data-submit-status role="status">Analysing the document with local Ollama…</span>
 </form>

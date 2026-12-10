@@ -60,7 +60,10 @@ from app.report_workflow import (
     transition, validate_report,
 )
 from app.scanner import scan_text
-from app.system_audit import AuditReport, InvalidAuditReport, MAX_AUDIT_BYTES, analyze_document
+from app.system_audit import (
+    AUDIT_PROFILES, AUDIT_REPORT_TYPES, MAX_AUDIT_BYTES, AuditFocus, AuditReport,
+    InvalidAuditReport, analyze_document,
+)
 from app.vector_store import ChromaVectorStore
 from app.version import BUILD_REVISION, RELEASES, VERSION
 from app.web_security import add_web_security
@@ -68,7 +71,6 @@ from app.workflow_policy import MODULE_SERVICES, MODULES, WORKFLOWS, cited_refer
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 MAX_UPLOAD_BYTES = 1_048_576
-SYSTEM_AUDIT_DRAFT = "system_audit_procedures"
 
 
 def create_app(
@@ -107,6 +109,8 @@ def create_app(
     application.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.globals["app_version"] = VERSION
+    templates.env.globals["audit_profiles"] = AUDIT_PROFILES
+    templates.env.globals["audit_report_types"] = AUDIT_REPORT_TYPES
     def is_loopback(host: str | None) -> bool:
         try:
             return ip_address(host).is_loopback
@@ -946,7 +950,7 @@ def create_app(
             "submittable": SUBMITTABLE, "cosec_report_type": COSEC_REPORT,
             "approved_only": approved_only, "approval_status": approval_status, "approval_details": approval_details,
             "audit_reports": {draft.id: AuditReport.model_validate_json(draft.content)
-                              for draft in drafts if draft.draft_type == SYSTEM_AUDIT_DRAFT},
+                              for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
             "error": None, "notice": request.query_params.get("notice"),
         }, headers={"Cache-Control": "no-store"})
 
@@ -990,7 +994,7 @@ def create_app(
             "status_labels": STATUS_LABELS, "departments": departments, "department": department,
             "cosec_report_type": COSEC_REPORT,
             "audit_reports": {draft.id: AuditReport.model_validate_json(versions[draft.id][0].content)
-                              for draft in drafts if draft.draft_type == SYSTEM_AUDIT_DRAFT},
+                              for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
         }, headers={"Cache-Control": "no-store"})
 
     def reject_transition(session: Session, user: User, draft_id: int, action: str,
@@ -1029,7 +1033,7 @@ def create_app(
         if draft.status not in SUBMITTABLE:
             reject_transition(session, user, draft_id, "submit", 409, "Only a draft ready for review can be submitted.")
         citations = scoped_citations(session, draft)
-        structured = draft.draft_type == SYSTEM_AUDIT_DRAFT
+        structured = draft.draft_type in AUDIT_REPORT_TYPES
         try:
             content = validate_report(draft.content, structured, citations)
         except ValueError:
@@ -1054,7 +1058,7 @@ def create_app(
         if draft.status != "rejected" or previous is None:
             reject_transition(session, user, draft_id, "revise", 409, "Only a rejected report can be revised.")
         try:
-            revised = validate_report(content, draft.draft_type == SYSTEM_AUDIT_DRAFT, scoped_citations(session, draft))
+            revised = validate_report(content, draft.draft_type in AUDIT_REPORT_TYPES, scoped_citations(session, draft))
         except ValueError:
             reject_transition(session, user, draft_id, "revise", 422, "Keep the existing citation references and valid report format.")
         if revised == previous.content:
@@ -1145,9 +1149,10 @@ def create_app(
                 "Content-Disposition": f'attachment; filename="cosec-report-{draft.id}.html"',
                 "Cache-Control": "no-store",
             })
-        if draft.draft_type == SYSTEM_AUDIT_DRAFT:
+        if draft.draft_type in AUDIT_REPORT_TYPES:
             return templates.TemplateResponse(request, "system_audit_export.html", {
                 "audit_report": AuditReport.model_validate_json(content),
+                "audit_profile": AUDIT_REPORT_TYPES[draft.draft_type],
                 "report_label": f"Draft {draft.id} · Document {citations[0]['document_id']}",
             }, headers={
                 "Content-Disposition": f'attachment; filename="system-audit-{draft.id}.html"',
@@ -1558,6 +1563,7 @@ def create_app(
         request: Request,
         client_id: int,
         service_line: str,
+        audit_focus: AuditFocus = Form("general"),
         session: Session = Depends(db_session), user: User = Depends(require_business),
     ):
         try:
@@ -1577,6 +1583,7 @@ def create_app(
                 "message": "No matching document is available in this assigned workspace.",
             }, status_code=404)
         document, content = found
+        profile = AUDIT_PROFILES[audit_focus]
         report, saved_draft, error, status = None, None, None, 200
         if request.method == "POST":
             if not content.strip():
@@ -1585,7 +1592,7 @@ def create_app(
                 error, status = "This document exceeds the audit model input limit. Split it into smaller sections and upload them separately.", 422
             else:
                 try:
-                    report = analyze_document(local_ollama, content)
+                    report = analyze_document(local_ollama, content, focus=audit_focus)
                 except InvalidAuditReport:
                     error, status = "The local model returned an incomplete or ungrounded report. Try generating again.", 502
                 except Exception:
@@ -1598,7 +1605,7 @@ def create_app(
                     except AccessDenied:
                         return PlainTextResponse("Access denied", status_code=403)
                     saved_draft = Draft(
-                        client_id=client_id, service_line=service_line, draft_type=SYSTEM_AUDIT_DRAFT,
+                        client_id=client_id, service_line=service_line, draft_type=profile.draft_type,
                         content=report.model_dump_json(), status="draft", prepared_by=user.id,
                     )
                     session.add(saved_draft)
@@ -1611,18 +1618,20 @@ def create_app(
                     audit_event(session, user.id, "draft_created", {
                         "draft_id": saved_draft.id, "document_id": document.id,
                         "client_id": client_id, "service_line": service_line,
-                        "draft_type": SYSTEM_AUDIT_DRAFT, "citation_count": len(report.procedures),
+                        "draft_type": profile.draft_type, "citation_count": len(report.procedures),
                     })
                 else:
                     audit_event(session, user.id, "system_audit_failed", {
                         "document_id": document.id, "client_id": client_id,
-                        "service_line": service_line, "status": status,
+                        "service_line": service_line, "status": status, "draft_type": profile.draft_type,
                     })
         return templates.TemplateResponse(request, "document_view.html", {
             "user": user,
             "document": document,
             "content": content,
             "audit_report": report,
+            "audit_profile": profile,
+            "audit_focus": audit_focus,
             "audit_error": error,
             "saved_draft": saved_draft,
         }, status_code=status, headers={"Cache-Control": "no-store"})

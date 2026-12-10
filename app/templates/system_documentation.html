@@ -49,6 +49,7 @@
     <details class="manual-disclosure">
       <summary>System Audit AI and ledger screening</summary>
       <p><code>system_audit.py</code> gives the local model numbered lines from one redacted paper. It validates a structured report and resolves each procedure’s cited line against the supplied document. <code>ledger_checks.py</code> uses decimal arithmetic, Saturday/Sunday dates, and comparable row fields excluding transaction identifiers to flag possible exceptions. These are screening criteria for the synthetic dataset.</p>
+      <p>The server validates the general, DBMS or SDLC focus and selects predefined model guidance. Focus is persisted as a draft type, so the report remains identifiable through revision, partner review and export without a database migration. All three focuses share the same report schema, citation checks and scope controls. DBMS and SDLC review rely on uploaded artifacts and do not connect to target databases, repositories or deployment pipelines.</p>
     </details>
     <details class="manual-disclosure">
       <summary>Accounting and CoSec</summary>

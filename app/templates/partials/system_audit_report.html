@@ -1,5 +1,5 @@
 <article class="audit-report">
-  <h2>Preliminary system audit report</h2>
+  <h2>Preliminary {{ audit_profile.title if audit_profile else "system audit" }} report</h2>
   {% if report_label %}<p>{{ report_label }}</p>{% endif %}
   {% if report_is_draft %}<p><strong>AI-generated draft</strong> · Independent approval pending.</p>{% endif %}
   <h3>Document summary</h3>

@@ -1,5 +1,6 @@
 """Structured preliminary audit planning from an authorized document."""
 
+from dataclasses import dataclass
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
@@ -11,6 +12,39 @@ from app.scanner import scan_text
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 RiskLevel = Literal["High", "Medium", "Low"]
 MAX_AUDIT_BYTES = 44000
+AuditFocus = Literal["general", "dbms", "sdlc"]
+
+
+@dataclass(frozen=True)
+class AuditProfile:
+    title: str
+    draft_type: str
+    guidance: str = ""
+
+
+AUDIT_PROFILES: dict[AuditFocus, AuditProfile] = {
+    "general": AuditProfile("General information systems audit", "system_audit_procedures"),
+    "dbms": AuditProfile(
+        "Database management system (DBMS) audit",
+        "dbms_audit_procedures",
+        "Focus on database control evidence. Where the document supports them, consider privileged and "
+        "service-account approvals, periodic access reviews, approved schema or configuration changes, "
+        "audit logging and log review, backup and restore evidence, and data integrity controls. "
+        "Compare authorized, redacted exports and documented records against policy. Use read-only "
+        "inspection and reconciliation. Missing logs, approvals or restore records are evidence gaps. "
+        "Avoid proposing direct database access, intrusive tests or production changes.",
+    ),
+    "sdlc": AuditProfile(
+        "Software development life cycle (SDLC) audit",
+        "sdlc_audit_procedures",
+        "Focus on development and release control evidence. Where supported, consider approved requirements, "
+        "traceability from a change ticket to code review, recorded test results and user acceptance, "
+        "separation of duties and environments, deployment approval, and rollback readiness. "
+        "Compare dated artifacts for the same release or change. Request missing approvals, evidence of "
+        "testing or release records as evidence gaps. Review artifacts without executing code or changing systems.",
+    ),
+}
+AUDIT_REPORT_TYPES = {profile.draft_type: profile for profile in AUDIT_PROFILES.values()}
 
 
 class AuditProcedure(BaseModel):
@@ -88,12 +122,14 @@ def redact_report_values(value):
     return {key: redact_report_values(item) for key, item in value.items()}
 
 
-def analyze_document(ollama, content: str) -> AuditReport:
+def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> AuditReport:
     lines = {f"L{number}": line for number, line in enumerate(content.splitlines(), 1) if line.strip()}
     numbered_text = "\n".join(f"{label} {line}" for label, line in lines.items())
     source = wrap_untrusted_source("uploaded-document", numbered_text)
+    guidance = AUDIT_PROFILES[focus].guidance
+    instructions = f"{AUDITOR_PROMPT}\nSelected audit focus: {guidance}" if guidance else AUDITOR_PROMPT
     messages = [
-        {"role": "system", "content": AUDITOR_PROMPT},
+        {"role": "system", "content": instructions},
         {"role": "user", "content": source},
     ]
     schema = AuditReport.model_json_schema()

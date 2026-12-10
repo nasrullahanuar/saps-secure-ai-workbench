@@ -185,12 +185,16 @@ All business access is scoped to the matching active client and service-line ass
 | Engagement | File | What to show |
 |---|---|---|
 | Audit | [Audit walkthrough CSV](demo_uploads/demo_audit_walkthrough.csv) | Weekend and round-amount activity, duplicates, controls and preliminary procedures |
+| Audit | [DBMS working paper](demo_uploads/demo_dbms_audit.txt) | Privileged access, database change approval, log review and recoverability |
+| Audit | [SDLC working paper](demo_uploads/demo_sdlc_audit.txt) | Trace a release from approved requirements through review, testing, user acceptance and deployment |
 | Accounting | `data/documents/client_B/accounting/synthetic_invoice.txt` | Cited extraction of subtotal, tax, and total |
 | Accounting | Synthetic invoice and ledger CSVs using the columns below | Duplicate and reconciliation checks |
 | CoSec | `data/documents/client_C/cosec/synthetic_minutes.txt` | Draft resolution, source-stated training reminder, and verification questions |
 | Accounting | `data/documents/client_B/accounting/fake_secret.txt` | Redaction of a fictional credential before storage |
 
 Run `python -m scripts.generate_synthetic_data` to create the generated samples. Use **Upload** to register each file with its matching engagement. Accounting reconciliation accepts up to 250 rows per engagement. Use `supplier,invoice_number,currency,invoice_total` for invoice CSVs and `supplier,invoice_number,currency,posted_amount` for ledger CSVs. The check matches supplier, invoice reference, and currency, then compares decimal amounts when each side has one eligible row.
+
+To draft DBMS or SDLC audit procedures, open the matching working paper under **System Audit AI**, select its **Audit focus**, and choose **Generate Audit Procedures**. Verify the cited observation, perform the evidence checks, and submit the reviewed draft. These workflows use registered working papers as evidence and preserve the focus through partner approval and export.
 
 For additional synthetic accounting scenarios, see [ACCOUNTING_DEMO.md](ACCOUNTING_DEMO.md).
 

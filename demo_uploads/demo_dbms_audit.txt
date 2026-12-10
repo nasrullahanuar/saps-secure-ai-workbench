@@ -1,0 +1,7 @@
+FICTIONAL WORKING PAPER | Nimbus Training Database | September 2026
+Scope: privileged access, change approval, log review and recoverability.
+The synthetic privileged-role export dated 30 September lists DEMO-DBA-07 with a privileged role. Access review AR-DEMO-03 is marked pending.
+Schema change CHG-DEMO-12 lists authorization dated 14 September and implementation dated 15 September.
+The review register records the latest audit log review on 22 September. The register contains no review entry for the following week.
+Backup summary BAK-DEMO-09 reports successful daily jobs in the final week of September. This paper contains no dated restore exercise result.
+The fictional policy requires quarterly privileged-access review, weekly log review and a documented restore exercise each quarter.

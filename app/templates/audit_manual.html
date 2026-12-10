@@ -10,7 +10,7 @@
     <a class="btn btn-secondary" href="/profile/manual#how-ai-works">How the AI works</a>
   </header>
   <nav class="manual-nav" aria-label="Audit task contents">
-    <a href="#plan-procedures">Generate procedures</a><a href="#risk-note">Ledger risk note</a><a href="#audit-review">Review and approval</a>
+    <a href="#plan-procedures">Generate procedures</a><a href="#specialized-audits">DBMS and SDLC audits</a><a href="#risk-note">Ledger risk note</a><a href="#audit-review">Review and approval</a>
   </nav>
 
   <section class="card card-body" id="plan-procedures">
@@ -25,6 +25,30 @@
       ("Assess the evidence", "If a timely sign-off covers the account, record the evidence and mark the sampled control condition met. If sign-off is missing, document an exception or evidence gap and ask for alternative support."),
       ("Review and submit", "Check the objective, risk rationale, evidence request, expected control condition and recommendation. Submit from My Drafts after checking that the evidence supports the wording.")
     ], "Preliminary audit procedure diagram") }}
+  </section>
+
+  <section class="card card-body" id="specialized-audits">
+    <h2>DBMS and SDLC audits</h2>
+    <p>In <strong>System Audit AI</strong>, open an authorized working paper, select its <strong>Audit focus</strong>, then choose <strong>Generate Audit Procedures</strong>. Use the matching synthetic file from the repository’s <code>demo_uploads</code> folder to practice.</p>
+
+    <h3>DBMS audit &middot; Access, logging, changes and recovery</h3>
+    <p>Use <code>demo_dbms_audit.txt</code>. Suitable evidence includes redacted privilege exports, change-approval records, log review registers and backup or restore evidence.</p>
+    {{ flow([
+      ("Choose DBMS audit", "Use the working paper for the database, period and controls under review."),
+      ("Read the cited observation", "The example records successful backup jobs but has no dated restore exercise result."),
+      ("Request and compare evidence", "Obtain the restore exercise record and compare its timing and outcome against the documented recovery policy. Review archived records without connecting to the database."),
+      ("Document the result", "Record a supported exception only after testing. If the restore record is unavailable, record an evidence gap, the affected period and the follow-up needed.")
+    ], "DBMS audit procedure flow") }}
+
+    <h3>SDLC audit &middot; Requirements, testing and release approval</h3>
+    <p>Use <code>demo_sdlc_audit.txt</code>. Suitable evidence includes approved requirements, change tickets, code review records, test results, user acceptance and deployment records.</p>
+    {{ flow([
+      ("Choose SDLC audit", "Identify the release and period and use the working paper for that release."),
+      ("Read the cited observation", "The example release pack records a test summary but contains no user acceptance sign-off."),
+      ("Trace the release evidence", "Follow one change from its approved requirement through review, test results, user acceptance, and deployment approval. Compare the dates and role separation with the release policy."),
+      ("Document the result", "If acceptable evidence supports the sequence, record the procedure and result. Otherwise request the missing record or document a supported exception.")
+    ], "SDLC audit procedure flow") }}
+    <p>Ollama drafts proposed procedures from the working paper. Staff perform the checks on authorized evidence and submit the draft through the existing independent review flow. Use ISA 230, ISA 315 and ISA 500 as relevant in a financial statement audit. Verify the engagement’s criteria separately.</p>
   </section>
 
   <section class="card card-body" id="risk-note">

@@ -31,7 +31,7 @@
     </section>
   {% endif %}
   {% if service == "audit" %}
-    <section class="card"><div class="card-header"><div><h2>Generate audit procedures</h2><p>Select an audit document to assess controls, risks, and preliminary procedures.</p></div></div>
+    <section class="card"><div class="card-header"><div><h2>Generate audit procedures</h2><p>Open an audit document, then choose a general, DBMS, or SDLC audit focus.</p></div></div>
       <div class="card-body">
         {% if audit_documents %}
           <ul>{% for document in audit_documents %}<li><a href="/documents/{{ document.id }}?client_id={{ document.client_id }}&amp;service_line=audit#system-audit">{{ document.filename }}</a></li>{% endfor %}</ul>
