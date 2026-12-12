@@ -74,6 +74,7 @@ AUDIT_SAMPLES = frozenset({
     "demo_audit_walkthrough.csv", "demo_hr_leaver_audit.txt",
     "demo_dbms_audit.txt", "demo_dbms_change_audit.txt",
     "demo_sdlc_audit.txt", "demo_sdlc_traceability_audit.txt",
+    "demo_purchases_audit.txt", "demo_sales_audit.txt",
 })
 MAX_UPLOAD_BYTES = 1_048_576
 

@@ -1,0 +1,5 @@
+FICTIONAL WORKING PAPER | Orchard Training Supplies | 31 October 2026
+The October payables ledger includes supplier invoice PUR-DEMO-31 for MYR 4,800, posted on 30 October.
+Purchase order PO-DEMO-31 was approved for MYR 4,800. The invoice references that order. The evidence pack has no goods receipt or alternative proof of delivery for that transaction.
+The receiving register separately shows 20 units received on 31 October under GR-DEMO-42. The linked supplier invoice for MYR 1,200 was posted on 4 November.
+The receiving register is an extract and has not been reconciled to the full receiving population or the general ledger.

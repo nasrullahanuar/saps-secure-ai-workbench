@@ -1,0 +1,6 @@
+FICTIONAL WORKING PAPER | Orchard Training Sales | 31 October 2026
+The October sales ledger shows invoice SALE-DEMO-18 for MYR 6,000 posted on 31 October.
+The dispatch record shows shipment on 2 November. This pack has no contract terms or customer acceptance record for SALE-DEMO-18.
+Dispatch reference SHIP-DEMO-23 is dated 30 October and has no matching invoice in the supplied October sales extract.
+A credit note dated 5 November references SALE-DEMO-18. Its reason and approval are absent from the evidence pack.
+The ledger extract has not been reconciled to the full sales population or the general ledger.

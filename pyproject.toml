@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "saps-lab"
-version = "0.5.0"
+version = "0.6.0"
 description = "Synthetic, local-only security controls demonstrator for SAPS"
 requires-python = ">=3.11"
 dependencies = [

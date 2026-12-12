@@ -1,4 +1,13 @@
 [[releases]]
+version = "0.6.0"
+date = 2026-12-12
+title = "Purchases and sales audit walkthroughs"
+changes = [
+  "Added purchases and sales audit focuses with assertion-specific procedures and evidence checklists.",
+  "Added downloadable working papers and interactive examples for occurrence, accuracy, completeness and cutoff.",
+]
+
+[[releases]]
 version = "0.5.0"
 date = 2026-12-10
 title = "Framework-guided audit procedures and scenario library"

@@ -172,6 +172,8 @@ def test_scanned_pdf_uses_ocr_and_explains_missing_ocr(tmp_path, monkeypatch):
     (None, "General information systems audit", None),
     ("dbms", "Database management system (DBMS) audit", "backup and restore evidence"),
     ("sdlc", "Software development life cycle (SDLC) audit", "deployment approval"),
+    ("purchases", "Purchases and payables audit", "goods receipt"),
+    ("sales", "Sales and revenue audit", "subsequent credits and returns"),
 ])
 def test_report_download_after_independent_approval(tmp_path, focus, heading, guidance):
     model = RecordingModel()
@@ -187,6 +189,9 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
     if guidance:
         assert f'value="{focus}" selected' in result.text
         assert "Selected audit focus:" in instructions and guidance in instructions
+    else:
+        assert "Selected audit focus:" not in instructions
+    if focus in {"dbms", "sdlc"}:
         allowed = model.calls[0][1]["$defs"]["AuditProcedure"]["properties"]["framework_alignment"]["enum"]
         assert allowed == (["", "DSS05", "BAI06", "DSS04"] if focus == "dbms" else
                            ["", "BAI02", "BAI03", "BAI06", "BAI07"])
@@ -194,8 +199,9 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
         model.failure = "bad_objective"
         rejected = client.post(url, data={"audit_focus": focus})
         assert rejected.status_code == 502 and "Saved as" not in rejected.text
-    else:
-        assert "Selected audit focus:" not in instructions
+    if focus in {"purchases", "sales"}:
+        assert "Auditor assessment pending." in result.text
+        assert "Information to obtain" in result.text
     draft = re.search(r'href="(/drafts)#draft-(\d+)"', result.text)
     assert draft
     draft_url = f"{draft[1]}/{draft[2]}"
@@ -227,8 +233,10 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
     assert "attachment" in report.headers["Content-Disposition"]
     assert "Nimbus export and approval logs" in report.text
     assert f"<title>Preliminary {heading} report</title>" in report.text
-    if guidance:
+    if focus in {"dbms", "sdlc"}:
         assert "Suggested COBIT 2019 objective" in report.text
+    if focus in {"purchases", "sales"}:
+        assert "Auditor assessment pending." in report.text
     assert "<summary>Procedure flow</summary>" not in report.text
 
 

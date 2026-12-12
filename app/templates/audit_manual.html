@@ -20,7 +20,7 @@
   </header>
   <nav class="manual-nav" aria-label="Audit task contents">
     <a href="#choose-task">Choose a task</a><a href="#plan-procedures">General IT audit</a><a href="#dbms-audit">DBMS audit</a>
-    <a href="#sdlc-audit">SDLC audit</a><a href="#risk-note">Ledger risk note</a><a href="#audit-review">Review and approval</a><a href="#frameworks">Standards</a>
+    <a href="#sdlc-audit">SDLC audit</a><a href="#purchases-audit">Purchases</a><a href="#sales-audit">Sales</a><a href="#risk-note">Ledger risk note</a><a href="#audit-review">Review and approval</a><a href="#frameworks">Standards</a>
   </nav>
 
   <section class="card card-body" id="choose-task">
@@ -33,6 +33,8 @@
           <tr><td>Are database privileges, changes, logs or recovery controlled?</td><td><a href="#dbms-audit">DBMS audit</a></td><td><a href="/profile/manual/audit/samples/demo_dbms_audit.txt">DBMS operations paper</a> or <a href="/profile/manual/audit/samples/demo_dbms_change_audit.txt">DBMS change paper</a></td></tr>
           <tr><td>Can I trace a release through approval, development and testing?</td><td><a href="#sdlc-audit">SDLC audit</a></td><td><a href="/profile/manual/audit/samples/demo_sdlc_audit.txt">Release evidence paper</a> or <a href="/profile/manual/audit/samples/demo_sdlc_traceability_audit.txt">Requirements traceability paper</a></td></tr>
           <tr><td>Which ledger lines need follow-up?</td><td><a href="#risk-note">Audit exception risk note</a></td><td><a href="/profile/manual/audit/samples/demo_audit_walkthrough.csv">Ledger walkthrough CSV</a></td></tr>
+          <tr><td>Were purchases received and recorded accurately in the right period?</td><td><a href="#purchases-audit">Purchases and payables audit</a></td><td><a href="/profile/manual/audit/samples/demo_purchases_audit.txt">Purchases working paper</a></td></tr>
+          <tr><td>Did recorded sales occur, and were all eligible sales recorded in the right period?</td><td><a href="#sales-audit">Sales and revenue audit</a></td><td><a href="/profile/manual/audit/samples/demo_sales_audit.txt">Sales working paper</a></td></tr>
         </tbody>
       </table>
     </div>
@@ -132,6 +134,47 @@
         ("Inspect transition readiness", "Compare the rollback plan with policy and check for any required rehearsal record."),
         ("Document the result", "Record each missing record separately and request follow-up before concluding the control failed.")
       ], "User acceptance and transition readiness are documented for the released build in line with the approved policy.") }}
+  </section>
+
+  <section class="card card-body" id="purchases-audit">
+    <h2>Purchases and payables audit</h2>
+    <p><a href="/profile/manual/audit/samples/demo_purchases_audit.txt">Download the fictional purchases paper</a>. Upload it under your Audit engagement, open the redacted text in System Audit AI, and choose <strong>Purchases and payables audit</strong>.</p>
+    <p>Upload extracts the text and screens it for sensitive patterns. When you select <strong>Generate Audit Procedures</strong>, Ollama reads the selected redacted paper with the purchases guidance. Review the cited observations and the <strong>Information to obtain</strong> section. Related records uploaded separately still need to be inspected and reconciled by the auditor.</p>
+    {{ scenario("Supplier invoice with no receiving evidence", "Occurrence and accuracy",
+      "The posted MYR 4,800 invoice agrees to the approved purchase order. The working paper contains no goods receipt.",
+      "Supplier invoice, approved order, goods receipt or documented service acceptance, and ledger entry.", [
+        ("Read Ollama’s draft", "Expect a cited observation that order and invoice agree in amount, with receipt unconfirmed. Check the exact excerpt and the requested evidence."),
+        ("Vouch the purchase", "Use the recorded invoice as your starting point. Match supplier, quantities, prices and dates to the order and receiving evidence, then recalculate the amount."),
+        ("Decide what the evidence supports", "Record the amount agreement separately from receipt. If the receipt remains unsupported, document the occurrence evidence gap.")
+      ], "The uploaded working paper supports planning and an amount comparison. Obtain corroboration of receipt before concluding on occurrence.") }}
+    {{ scenario("Goods received before period-end", "Completeness and cutoff",
+      "Goods were received on 31 October and the invoice was posted on 4 November.",
+      "Receiving register around period-end, later invoices, payables postings, accrual records and applicable recognition criteria.", [
+        ("Start with receiving records", "Trace sampled receipts forward to the ledger or accrual listing. Verify the dates and review subsequent invoices."),
+        ("Test the period", "Determine when the obligation arose under the applicable criteria and look for a supported period-end accrual."),
+        ("Record and escalate", "If a required accrual is missing and evidence supports it, record the exception. Ask for the full population before drawing a cycle-wide conclusion.")
+      ], "The timing difference merits follow-up. Test the applicable obligation and any accrual before deciding whether the posting is misstated.") }}
+  </section>
+
+  <section class="card card-body" id="sales-audit">
+    <h2>Sales and revenue audit</h2>
+    <p><a href="/profile/manual/audit/samples/demo_sales_audit.txt">Download the fictional sales paper</a>. Upload it under your Audit engagement, open it in System Audit AI, and choose <strong>Sales and revenue audit</strong>.</p>
+    <p>Generate the procedures from the selected paper and compare Ollama’s cited dates and documents with the redacted text. Use the report’s evidence checklist to identify gaps and plan follow-up across the full sales population.</p>
+    {{ scenario("Sale invoiced before dispatch", "Occurrence, accuracy and cutoff",
+      "A MYR 6,000 sale was posted on 31 October and shipped on 2 November. The pack omits contract terms and customer acceptance.",
+      "Contract or order, invoice, dispatch or service acceptance, ledger posting, and the subsequent credit note with its reason.", [
+        ("Read Ollama’s draft", "Expect the model to cite the invoice and dispatch dates, identify the missing terms and propose a cutoff test."),
+        ("Vouch the recorded sale", "Compare the posting to the invoice, agreed price and evidence of when transfer or performance occurred. Check the subsequent credit note for cancellation or adjustment evidence."),
+        ("Assess the recognition date", "Apply the entity’s revenue criteria and document the evidence. A dispatch date can flag a timing difference, but the conclusion depends on contract terms and performance.")
+      ], "An invoice alone cannot support occurrence or the recognition date. Obtain reliable performance evidence and resolve the credit note before concluding.") }}
+    {{ scenario("Dispatch with no invoice in the extract", "Completeness",
+      "A 30 October dispatch has no matching invoice in the supplied sales extract.",
+      "Full dispatch population, invoices, sales ledger, subsequent billing and records of cancelled or non-billable dispatches.", [
+        ("Start with dispatch records", "Trace the dispatch reference forward to the invoice and ledger. Check later billing and any supported cancellation."),
+        ("Check the population", "Reconcile the extract to the full ledger and confirm the selected dates and whether records were omitted."),
+        ("Record the result", "Distinguish a missing extract match from evidence of an unrecorded sale. Escalate unresolved differences for partner review.")
+      ], "The extract identifies an item to investigate. A completeness conclusion depends on a verified population and satisfactory follow-up.") }}
+    <p><strong>When is the evidence sufficient?</strong> Assess coverage across the relevant assertions, the quantity of evidence needed for the assessed risks, and its relevance and reliability. Obtain corroboration where appropriate and resolve conflicting records. The AI draft proposes checks. The auditor performs them and documents the conclusion for partner review. Use ISA 330 to design responses to assessed risks and ISA 500 to evaluate evidence.</p>
   </section>
 
   <section class="card card-body" id="risk-note">

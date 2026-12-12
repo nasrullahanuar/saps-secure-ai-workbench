@@ -190,6 +190,8 @@ All business access is scoped to the matching active client and service-line ass
 | Audit | [DBMS working paper](demo_uploads/demo_dbms_audit.txt) | Privileged access, database change approval, log review and recoverability |
 | Audit | [SDLC working paper](demo_uploads/demo_sdlc_audit.txt) | Trace a release from approved requirements through review, testing, user acceptance and deployment |
 | Audit | [HR leaver working paper](demo_uploads/demo_hr_leaver_audit.txt) | Inspect offboarding and retained system access |
+| Audit | [Purchases working paper](demo_uploads/demo_purchases_audit.txt) | Investigate missing receipt evidence and payables cutoff |
+| Audit | [Sales working paper](demo_uploads/demo_sales_audit.txt) | Investigate revenue cutoff, sales completeness and a subsequent credit note |
 | Audit | [DBMS change working paper](demo_uploads/demo_dbms_change_audit.txt) | Compare authorization with implementation records |
 | Audit | [SDLC traceability working paper](demo_uploads/demo_sdlc_traceability_audit.txt) | Trace an approved requirement to release-specific evidence |
 | Accounting | `data/documents/client_B/accounting/synthetic_invoice.txt` | Cited extraction of subtotal, tax, and total |
@@ -200,6 +202,8 @@ All business access is scoped to the matching active client and service-line ass
 Run `python -m scripts.generate_synthetic_data` to create the generated samples. Use **Upload** to register each file with its matching engagement. Accounting reconciliation accepts up to 250 rows per engagement. Use `supplier,invoice_number,currency,invoice_total` for invoice CSVs and `supplier,invoice_number,currency,posted_amount` for ledger CSVs. The check matches supplier, invoice reference, and currency, then compares decimal amounts when each side has one eligible row.
 
 To draft DBMS or SDLC audit procedures, open the matching working paper under **System Audit AI**, select its **Audit focus**, and choose **Generate Audit Procedures**. Verify the cited observation, perform the evidence checks, and submit the reviewed draft. These workflows use registered working papers as evidence and preserve the focus through partner approval and export.
+
+For purchases and sales, choose the corresponding audit focus. The draft identifies evidence to obtain by assertion. Review the extent of testing, the quality of the underlying records, and any unresolved discrepancies before concluding. [MIA ISA 330](https://mia.org.my/wp-content/uploads/2022/04/MIA_ISA_330.pdf) · [MIA ISA 500](https://mia.org.my/wp-content/uploads/2022/04/ISA_500.pdf)
 
 For additional synthetic accounting scenarios, see [ACCOUNTING_DEMO.md](ACCOUNTING_DEMO.md).
 

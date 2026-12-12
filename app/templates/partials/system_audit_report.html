@@ -14,6 +14,10 @@
   <h3>Overall preliminary risk assessment</h3>
   <p><strong>{{ audit_report.overall_risk }}</strong> · {{ audit_report.overall_justification }}</p>
   <p><strong>Verified audit findings</strong> · Pending independent audit testing.</p>
+  {% if audit_profile and audit_profile.evidence_check %}
+  <h3>Is the uploaded evidence enough?</h3>
+  <p><strong>Auditor assessment pending.</strong> {{ audit_profile.evidence_check }} Check each relevant assertion and resolve missing or conflicting evidence before reporting a conclusion.</p>
+  {% endif %}
   {% if audit_report.missing_information %}
   <h3>Information to obtain</h3>
   <ul>{% for item in audit_report.missing_information %}<li>{{ item }}</li>{% endfor %}</ul>

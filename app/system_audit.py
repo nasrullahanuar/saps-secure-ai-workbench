@@ -12,7 +12,7 @@ from app.scanner import scan_text
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
 RiskLevel = Literal["High", "Medium", "Low"]
 MAX_AUDIT_BYTES = 44000
-AuditFocus = Literal["general", "dbms", "sdlc"]
+AuditFocus = Literal["general", "dbms", "sdlc", "purchases", "sales"]
 COBIT_OBJECTIVES = {
     "BAI02": "Managed Requirements Definition",
     "BAI03": "Managed Solutions Identification and Build",
@@ -29,6 +29,7 @@ class AuditProfile:
     draft_type: str
     guidance: str = ""
     objectives: tuple[str, ...] = ()
+    evidence_check: str = ""
 
 
 AUDIT_PROFILES: dict[AuditFocus, AuditProfile] = {
@@ -53,6 +54,29 @@ AUDIT_PROFILES: dict[AuditFocus, AuditProfile] = {
         "Compare dated artifacts for the same release or change. Request missing approvals, evidence of "
         "testing or release records as evidence gaps. Review artifacts without executing code or changing systems.",
         ("BAI02", "BAI03", "BAI06", "BAI07"),
+    ),
+    "purchases": AuditProfile(
+        "Purchases and payables audit",
+        "purchases_audit_procedures",
+        "Assess purchase occurrence, accuracy, completeness and cutoff where supported. Vouch a recorded "
+        "purchase to the approved purchase order, goods receipt and supplier invoice. For completeness and "
+        "cutoff, trace receiving records and subsequent invoices to the payables ledger and compare receipt "
+        "and posting dates. A supplier invoice alone does not establish receipt. In missing_information, "
+        "identify the missing record, affected assertion and follow-up. Do not assume a match or declare evidence sufficient.",
+        evidence_check="Compare the approved order, receiving evidence, supplier invoice and ledger posting. "
+        "For completeness and cutoff, also inspect period-end receiving records and subsequent invoices. "
+        "Verify the population, period and reliability of the evidence.",
+    ),
+    "sales": AuditProfile(
+        "Sales and revenue audit",
+        "sales_audit_procedures",
+        "Assess sales occurrence, completeness, accuracy and cutoff where supported. Vouch recorded sales to "
+        "the order or contract terms, dispatch or service acceptance, and invoice. Trace dispatch and service "
+        "records to the ledger for completeness. Check period-end postings against evidence of transfer or "
+        "performance and inspect subsequent credits and returns. In missing_information, identify the missing "
+        "record, affected assertion and follow-up. An invoice alone does not establish occurrence or recognition timing.",
+        evidence_check="Compare the contract or order, delivery or performance evidence, invoice and ledger posting. "
+        "Inspect relevant credit notes and returns, reconcile the population and assess the applicable revenue criteria.",
     ),
 }
 AUDIT_REPORT_TYPES = {profile.draft_type: profile for profile in AUDIT_PROFILES.values()}
@@ -142,9 +166,11 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
     profile = AUDIT_PROFILES[focus]
     instructions = AUDITOR_PROMPT
     if profile.guidance:
+        instructions += f"\nSelected audit focus: {profile.guidance}"
+    if profile.objectives:
         objectives = ", ".join(f"{code} ({COBIT_OBJECTIVES[code]})" for code in profile.objectives)
         instructions += (
-            f"\nSelected audit focus: {profile.guidance}\n"
+            "\n"
             f"For framework_alignment return only the relevant COBIT 2019 objective code from {objectives}. "
             "Use an empty string when the evidence and proposed procedure do not support a mapping. "
             "A mapping suggests review context and does not establish a compliance result."
