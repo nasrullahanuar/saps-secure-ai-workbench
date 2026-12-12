@@ -1,23 +1,35 @@
 (() => {
   const root = document.documentElement;
-  const savedTheme = localStorage.getItem("saps-theme");
-  if (savedTheme === "light" || savedTheme === "dark") root.dataset.theme = savedTheme;
-
-  const themeButton = document.querySelector("[data-theme-toggle]");
-  if (themeButton) {
-    const setThemeLabel = () => {
-      const target = root.dataset.theme === "dark" ? "light" : "dark";
-      themeButton.setAttribute("aria-label", `Switch to ${target} mode`);
-      themeButton.title = `Switch to ${target} mode`;
-    };
-    setThemeLabel();
-    themeButton.addEventListener("click", () => {
-      const next = root.dataset.theme === "dark" ? "light" : "dark";
-      root.dataset.theme = next;
-      localStorage.setItem("saps-theme", next);
-      setThemeLabel();
-    });
+  try {
+    const savedTheme = localStorage.getItem("saps-theme");
+    if (savedTheme === "light" || savedTheme === "dark") root.dataset.theme = savedTheme;
+  } catch {
+    // The theme still works in this tab when storage is unavailable.
   }
+
+  function updateThemeButton() {
+    const button = document.querySelector("[data-theme-toggle]");
+    if (!button) return;
+    const target = root.dataset.theme === "dark" ? "light" : "dark";
+    const label = `Switch to ${target} mode`;
+    button.setAttribute("aria-label", label);
+    button.title = label;
+  }
+
+  updateThemeButton();
+  document.addEventListener("htmx:load", updateThemeButton);
+  document.addEventListener("htmx:historyRestore", updateThemeButton);
+  document.addEventListener("click", (event) => {
+    if (!(event.target instanceof Element) || !event.target.closest("[data-theme-toggle]")) return;
+    const next = root.dataset.theme === "dark" ? "light" : "dark";
+    root.dataset.theme = next;
+    updateThemeButton();
+    try {
+      localStorage.setItem("saps-theme", next);
+    } catch {
+      // Persistence is optional when the browser blocks storage.
+    }
+  });
 
   const sidebar = document.querySelector("[data-sidebar]");
   const menuButton = document.querySelector("[data-menu-toggle]");

@@ -1,4 +1,10 @@
 [[releases]]
+version = "0.6.2"
+date = 2026-12-12
+title = "Theme switch across navigation"
+changes = ["Fixed theme switching after navigation and when browser storage is unavailable."]
+
+[[releases]]
 version = "0.6.1"
 date = 2026-12-12
 title = "Departmental audit procedure reference"

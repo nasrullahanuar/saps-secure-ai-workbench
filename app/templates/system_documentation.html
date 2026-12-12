@@ -29,6 +29,7 @@
       <dt>Local and classroom origins</dt><dd>Local access typically uses port 8000. The current classroom tunnel forwards to port 18190. For classroom access configure the exact <code>SAPS_PUBLIC_HOST</code>, require MFA, and run the origin from the intended workspace so its relative data and database paths resolve correctly.</dd>
       <dt>Model configuration</dt><dd><code>SAPS_OLLAMA_MODEL</code>, <code>SAPS_OLLAMA_EMBED_MODEL</code>, and optional <code>SAPS_OLLAMA_AUDIT_MODEL</code> select installed tags. Use System Health to inspect availability.</dd>
       <dt>Code layout</dt><dd><code>app/main.py</code> defines route and dependency boundaries. <code>app/templates</code> and <code>app/static</code> supply the UI. <code>app/models.py</code> and <code>app/database.py</code> define persisted state. Maintenance and verification commands live in <code>scripts</code>, and regression checks in <code>tests</code>.</dd>
+      <dt>Theme switching</dt><dd><code>app/static/js/app.js</code> handles clicks at the document level so the switch works after HTMX replaces the page toolbar. It refreshes the button label on HTMX loads and stores the preference in the browser when storage is available.</dd>
     </dl>
   </section>
 
