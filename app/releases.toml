@@ -1,4 +1,13 @@
 [[releases]]
+version = "0.6.1"
+date = 2026-12-12
+title = "Departmental audit procedure reference"
+changes = [
+  "Added a quick reference for HR leaver access, purchasing and sales procedures, evidence and conclusions.",
+  "Linked the reference from System Documentation and clarified how each procedure is supported by the workbench.",
+]
+
+[[releases]]
 version = "0.6.0"
 date = 2026-12-12
 title = "Purchases and sales audit walkthroughs"
