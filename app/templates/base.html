@@ -90,7 +90,7 @@
               {% if user.role == "it_admin" %}<a href="/admin/system-documentation" {% if active_path == '/admin/system-documentation' %}aria-current="page"{% endif %}>System Documentation</a>{% endif %}
             </div>
           </details>
-          <form method="post" action="/logout"><button class="btn btn-ghost" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg><span class="logout-text">Log out</span></button></form>
+          <form method="post" action="/logout" hx-boost="false"><button class="btn btn-ghost" type="submit"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 17l5-5-5-5m5 5H3"/><path d="M12 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-6"/></svg><span class="logout-text">Log out</span></button></form>
         </div>
       </header>
       <div class="demo-banner">

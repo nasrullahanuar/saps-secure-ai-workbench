@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block document_title %}Sign in | SAPS Secure AI Workbench{% endblock %}
-{% block body_class %}login-page{% endblock %}
 {% block shell %}
+<div class="login-page">
   <main class="login-wrap">
     <div class="login-brand">
       <span class="brand-name">SAPS Secure AI Workbench</span>
@@ -21,4 +21,5 @@
     </section>
     <p class="login-footnote">LAB DEMO - SYNTHETIC DATA ONLY &middot; Version {{ app_version }}</p>
   </main>
+</div>
 {% endblock %}

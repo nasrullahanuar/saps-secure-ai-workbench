@@ -1,4 +1,10 @@
 [[releases]]
+version = "0.6.4"
+date = 2026-12-12
+title = "Centered sign-in after logout"
+changes = ["Kept the sign-in form centered after logout and session redirects."]
+
+[[releases]]
 version = "0.6.3"
 date = 2026-12-12
 title = "Role-specific user manuals"

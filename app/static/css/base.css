@@ -45,6 +45,7 @@ svg { display: block; flex: 0 0 auto; }
 .login-page {
   display: grid;
   min-height: 100vh;
+  min-height: 100dvh;
   place-items: center;
   padding: var(--space-6);
   background:

@@ -192,7 +192,10 @@ def test_password_only_session_logout_and_expiry(demo_accounts, monkeypatch):
 
     assert browser.post("/login", data=sign_in).status_code == 303
     assert browser.get("/").headers["location"] == "/dashboard"
-    assert browser.post("/logout").headers["location"] == "/login"
+    assert 'action="/logout" hx-boost="false"' in browser.get("/dashboard").text
+    signed_out = browser.post("/logout", follow_redirects=True)
+    assert signed_out.url.path == "/login"
+    assert re.search(r'<div class="login-page">\s*<main class="login-wrap">', signed_out.text)
     assert browser.get("/dashboard").headers["location"] == "/login"
 
     assert browser.post("/login", data=sign_in).status_code == 303
