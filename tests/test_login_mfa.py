@@ -104,23 +104,32 @@ def test_profile_manual_access_for_each_role(demo_accounts):
         assert 'href="/profile/manual"' in dashboard.text
         manual = browser.get("/profile/manual")
         assert manual.status_code == 200 and "<h1>User Manual</h1>" in manual.text
-        assert 'aria-label="Report workflow diagram"' in manual.text
-        assert 'aria-label="HR leaver access audit example"' in manual.text
-        assert "Models configured for this workspace" in manual.text
-        assert get_settings().ollama_model in manual.text
-        assert "ISA 315 (Revised 2019)" in manual.text
-        assert "Rejected → Revise → Resubmit" in manual.text
+        admin = username == "demo_it_admin"
+        has_audit = admin or username == "demo_audit"
+        staff = username != "demo_partner"
+        for marker, visible in (
+            ('aria-label="Report workflow diagram"', staff),
+            ('aria-label="HR leaver access audit example"', has_audit),
+            ("Models configured for this workspace", staff),
+            ("ISA 315 (Revised 2019)", has_audit),
+            ("Accounting AI and structured checks", admin or username == "demo_accounting"),
+            ("CoSec AI and Compliance Calendar", admin or username == "demo_cosec"),
+            ('id="review"', admin or username == "demo_partner"),
+            ('id="admin"', admin),
+        ):
+            assert (marker in manual.text) == visible, (username, marker)
+        assert ('href="/profile/manual/audit"' in dashboard.text) == has_audit
         guide = browser.get("/profile/manual/audit")
-        assert guide.status_code == 200
-        for scenario in ("Quarterly access review", "Weekend posting", "Round amount", "Possible duplicate"):
-            assert scenario in guide.text
-        assert "Privileged access review" in guide.text and "Requirements traceability" in guide.text
         sample = browser.get("/profile/manual/audit/samples/demo_sdlc_traceability_audit.txt")
-        assert sample.status_code == 200
-        assert "attachment" in sample.headers["Content-Disposition"]
-        assert "FICTIONAL WORKING PAPER" in sample.text
-        assert browser.get("/profile/manual/audit/samples/.env").status_code == 404
-        assert ('href="/ai/audit">Open System Audit AI' in guide.text) == (username == "demo_audit")
+        assert guide.status_code == sample.status_code == (200 if has_audit else 403)
+        if has_audit:
+            for scenario in ("Quarterly access review", "Weekend posting", "Round amount", "Possible duplicate",
+                             "Privileged access review", "Requirements traceability"):
+                assert scenario in guide.text
+            assert "attachment" in sample.headers["Content-Disposition"]
+            assert "FICTIONAL WORKING PAPER" in sample.text
+            assert browser.get("/profile/manual/audit/samples/.env").status_code == 404
+            assert ('href="/ai/audit">Open System Audit AI' in guide.text) == (username == "demo_audit")
         system = browser.get("/admin/system-documentation")
         if username == "demo_it_admin":
             assert system.status_code == 200

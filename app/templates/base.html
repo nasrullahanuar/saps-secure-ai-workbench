@@ -86,7 +86,7 @@
             </summary>
             <div class="profile-links">
               <a href="/profile/manual" {% if active_path == '/profile/manual' %}aria-current="page"{% endif %}>User Manual</a>
-              <a href="/profile/manual/audit" {% if active_path == '/profile/manual/audit' %}aria-current="page"{% endif %}>Audit Task Guide</a>
+              {% if user.role in audit_guide_roles %}<a href="/profile/manual/audit" {% if active_path == '/profile/manual/audit' %}aria-current="page"{% endif %}>Audit Task Guide</a>{% endif %}
               {% if user.role == "it_admin" %}<a href="/admin/system-documentation" {% if active_path == '/admin/system-documentation' %}aria-current="page"{% endif %}>System Documentation</a>{% endif %}
             </div>
           </details>

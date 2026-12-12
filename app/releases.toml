@@ -1,4 +1,13 @@
 [[releases]]
+version = "0.6.3"
+date = 2026-12-12
+title = "Role-specific user manuals"
+changes = [
+  "Show Partner, Audit, Accounting and Company Secretarial users only their own workflow guidance.",
+  "Preserve the complete manual for IT administrators and restrict the audit guide and sample routes by role.",
+]
+
+[[releases]]
 version = "0.6.2"
 date = 2026-12-12
 title = "Theme switch across navigation"

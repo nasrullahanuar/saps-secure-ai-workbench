@@ -70,6 +70,7 @@ from app.web_security import add_web_security
 from app.workflow_policy import MODULE_SERVICES, MODULES, WORKFLOWS, cited_references, valid_cited_claim_lines
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
+AUDIT_GUIDE_ROLES = frozenset({"audit_staff", "it_admin"})
 AUDIT_SAMPLES = frozenset({
     "demo_audit_walkthrough.csv", "demo_hr_leaver_audit.txt",
     "demo_dbms_audit.txt", "demo_dbms_change_audit.txt",
@@ -115,6 +116,7 @@ def create_app(
     application.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
     templates.env.globals["app_version"] = VERSION
+    templates.env.globals["audit_guide_roles"] = AUDIT_GUIDE_ROLES
     templates.env.globals["audit_profiles"] = AUDIT_PROFILES
     templates.env.globals["audit_report_types"] = AUDIT_REPORT_TYPES
     templates.env.globals["cobit_objectives"] = COBIT_OBJECTIVES
@@ -208,6 +210,7 @@ def create_app(
     require_cosec = require_roles({"cosec_staff"})
     require_business = require_roles(BUSINESS_ROLES)
     require_audit = require_roles({"audit_staff"})
+    require_audit_guide = require_roles(AUDIT_GUIDE_ROLES)
     require_deletion_access = require_roles({"partner", "it_admin"})
 
     def save_ai_draft(session: Session, user: User, client_id: int, service_line: str,
@@ -353,11 +356,11 @@ def create_app(
         })
 
     @application.get("/profile/manual/audit", response_class=HTMLResponse)
-    def audit_manual(request: Request, user: User = Depends(require_user)):
+    def audit_manual(request: Request, user: User = Depends(require_audit_guide)):
         return templates.TemplateResponse(request, "audit_manual.html", {"user": user})
 
     @application.get("/profile/manual/audit/samples/{filename}", response_class=FileResponse)
-    def audit_sample(filename: str, user: User = Depends(require_user)):
+    def audit_sample(filename: str, user: User = Depends(require_audit_guide)):
         if filename not in AUDIT_SAMPLES:
             raise HTTPException(status_code=404, detail="Audit sample not found")
         sample = TEMPLATES_DIR.parent.parent / "demo_uploads" / filename
