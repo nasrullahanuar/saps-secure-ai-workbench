@@ -11,6 +11,7 @@
   </header>
   <nav class="manual-nav" aria-label="System documentation contents">
     <a href="#architecture">Infrastructure</a><a href="#algorithms">Algorithms</a>
+    <a href="#app-help">App-help assistant</a><a href="#task-reminders">Audit reminders</a>
     <a href="#security">Security and recovery</a><a href="#standards">Malaysia standards</a>
     <a href="#release">Release and deploy</a>
   </nav>
@@ -71,6 +72,16 @@
       <p><code>audit_fees.py</code> calculates a deterministic estimate from four user-entered phase-hour values, the firm's authorized blended RM/hour rate and estimated direct expenses. Decimal arithmetic rounds the professional fee to two places. No model generates the hours or chooses a rate. <code>AuditFeeProposal</code> stores the current version, calculated values and independent partner decision; audit-log events record submissions, decisions, revisions and exports.</p>
       <p>Only the assigned Audit Staff preparer can submit or revise a proposal for their audit report. A pending version is locked. The partner decision endpoint checks engagement scope, preparer independence and proposal version; rejection comments are required. Fee revisions increment the version and clear prior approval. Revising the linked audit report invalidates any pending or approved fee proposal and requires a refreshed estimate. The export endpoint permits only an independently approved current proposal. The client-facing HTML states the estimate basis and limits and identifies applicable taxes and engagement terms for partner confirmation.</p>
       <p>The estimate is a user-entered planning calculation, not an AI valuation, invoice, engagement acceptance or audit conclusion. The organization must set its authorized rate, assess independence and approve commercial terms outside this calculation.</p>
+    </details>
+    <details class="manual-disclosure" id="app-help">
+      <summary>Role-scoped app-help assistant</summary>
+      <p><code>/help/chat</code> renders the signed-in user's User Manual and, by role, the Audit Task Guide or IT System Documentation. <code>app_help.py</code> converts only those rendered pages to text and ranks passages against the user's question. Client documents, engagement rows and account secrets are not queried or supplied. The role's allowed manual identifiers constrain source links returned by the local model.</p>
+      <p>The endpoint calls the existing Ollama adapter at the loopback model endpoint with a JSON response schema. It screens questions for sensitive patterns, bounds message/history size, treats question/history as untrusted data and validates returned source identifiers. Chat prompts and responses are not stored as audit evidence. This is app guidance; an answer outside the manual must be checked against the linked manual or administrator.</p>
+    </details>
+    <details class="manual-disclosure" id="task-reminders">
+      <summary>Audit task reminders</summary>
+      <p><code>AuditTaskReminder</code> stores one due date for a System Audit AI draft and the assigned preparer. Set, update and clear routes authorize the preparer against the active audit engagement. Dates within seven days, due today, and overdue are computed from the local business date. The authenticated user dependency calculates the overdue/next-seven-day badge count for Audit Staff; the task card labels the date state. Approved drafts are excluded. Reminder rows are deleted with the client workspace.</p>
+      <p>Reminder status is calculated on page requests and shown as dashboard, sidebar and per-task dots. There is no scheduler, email, SMS or browser push service. A date reminder does not alter the audit report state or independently prove task completion.</p>
     </details>
   </section>
 

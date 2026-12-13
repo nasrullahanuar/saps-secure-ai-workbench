@@ -1,4 +1,14 @@
 [[releases]]
+version = "0.6.6"
+date = 2026-12-13
+title = "Role-scoped app help and audit reminders"
+changes = [
+  "Add a local app-help chat grounded in the signed-in user's manuals.",
+  "Add auditor-set due dates with dashboard, navigation and task-card reminder dots.",
+  "Document the help assistant and reminder behavior for users and administrators.",
+]
+
+[[releases]]
 version = "0.6.5"
 date = 2026-12-13
 title = "Audit effort and fee proposals"

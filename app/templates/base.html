@@ -56,7 +56,7 @@
         {% for url, title in nav %}
           {% set active = active_path == url or active_path.startswith(url ~ '/') %}
           <a class="nav-link {% if active %}is-active{% endif %}" href="{{ url }}"
-             {% if active %}aria-current="page"{% endif %}>{{ title }}</a>
+             {% if active %}aria-current="page"{% endif %}>{{ title }}{% if url == '/drafts' and user.role == 'audit_staff' and user.audit_reminder_count %}<span class="notification-dot" title="{{ user.audit_reminder_count }} overdue or due within 7 days"><span class="sr-only">{{ user.audit_reminder_count }} task reminder(s)</span></span>{% endif %}</a>
         {% endfor %}
       </nav>
 
@@ -101,6 +101,19 @@
       <footer class="footer-note">SAPS Secure AI Workbench <span aria-hidden="true">&middot;</span>
         <a href="/versions" {% if active_path == '/versions' %}aria-current="page"{% endif %}>Version {{ app_version }} &amp; history</a>
       </footer>
+      <aside class="app-help-widget" data-app-help>
+        <button class="app-help-launcher" type="button" data-help-toggle aria-expanded="false" aria-controls="app-help-panel">Ask app help</button>
+        <section class="app-help-panel" id="app-help-panel" data-help-panel hidden aria-label="Workbench app help chat">
+          <header class="app-help-header"><div><strong>Workbench help</strong><span>Answers from your role's manuals</span></div><button type="button" class="btn-icon" data-help-close aria-label="Close help chat">×</button></header>
+          <div class="app-help-messages" data-help-messages role="log" aria-live="polite"><p class="help-message help-assistant">Ask how to use the workbench, audit tasks, approvals or reminders. Please do not include client information or passwords.</p></div>
+          <form class="app-help-form" data-help-form action="/help/chat" method="post" hx-boost="false">
+            <label class="sr-only" for="app-help-question">Your app question</label>
+            <textarea id="app-help-question" class="input" name="question" rows="2" maxlength="800" placeholder="Ask a question about the app" required></textarea>
+            <button class="btn btn-primary" type="submit" data-help-send>Send</button>
+          </form>
+          <p class="app-help-status" data-help-status role="status"></p>
+        </section>
+      </aside>
     </div>
   </div>
 {% endblock %}

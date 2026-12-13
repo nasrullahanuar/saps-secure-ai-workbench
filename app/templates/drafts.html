@@ -5,6 +5,12 @@
   <section class="page-heading"><div><p class="eyebrow">Human review workflow</p><h1>{{ "Approved Reports" if approved_only else "Approval Status" if approval_status else "My Drafts" if user.role == "cosec_staff" else "Draft register" }}</h1><p>Only drafts in your assigned client and service lines are shown.</p></div>{% if user.role != "partner" and not approved_only and not approval_status %}<a class="btn btn-primary" href="/workflows">Create a workflow draft</a>{% endif %}</section>
   <div class="draft-banner"><svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M10 2.5 18 17H2L10 2.5Z"/><path d="M10 7v4m0 2.5v.1"/></svg>AI-generated draft - not audit evidence / not an approved entry / not a filed document</div>
   {% if notice %}<div class="alert alert-success page-alert" role="status">{{ notice }}</div>{% endif %}
+  {% if user.role == 'audit_staff' and user.audit_reminder_count %}
+    <section class="card card-body reminder-summary" id="due-tasks">
+      <h2><span class="notification-dot notification-dot-large" aria-hidden="true"></span>{{ user.audit_reminder_count }} audit task reminder(s)</h2>
+      <p>These open tasks are overdue or due within the next seven days. Review the status dots on each task below.</p>
+    </section>
+  {% endif %}
   {% if drafts %}<div class="draft-register">{% for draft in drafts %}<article class="card draft-card" id="draft-{{ draft.id }}"><div class="card-header"><div><p class="eyebrow">{{ draft.service_line | title }} · {{ draft.draft_type | replace('_', ' ') | title }}</p><h2>Draft #{{ draft.id }}</h2></div><span class="badge {% if draft.status == 'approved' %}badge-success{% elif draft.status in ['submitted', 'under_review'] %}badge-info{% else %}badge-warning{% endif %}">{{ "Pending Approval" if draft.service_line == "cosec" and draft.status == "submitted" else status_labels.get(draft.status, draft.status | title) }}</span></div><div class="card-body">{% if draft.id in audit_reports %}
       {% set audit_report = audit_reports[draft.id] %}
       {% set audit_profile = audit_report_types[draft.draft_type] %}
@@ -14,6 +20,19 @@
       {% if user.role == 'audit_staff' and user.id == draft.prepared_by %}
         {% set fee_proposal = audit_fee_proposals.get(draft.id) %}
         {% include 'partials/audit_fee_form.html' %}
+        {% set reminder = audit_reminders.get(draft.id) %}
+        <section class="audit-reminder-panel" aria-label="Audit task due date">
+          <h3>Audit task reminder</h3>
+          {% if reminder and draft.status != 'approved' %}<p><span class="due-indicator due-{{ reminder.state }}"><span class="due-dot" aria-hidden="true"></span>{{ reminder.label }}</span> · Due {{ reminder.record.due_date.isoformat() }}</p>{% endif %}
+          {% if draft.status == 'approved' %}<p class="field-hint">This audit task is approved.</p>
+          {% else %}
+            <form method="post" action="/drafts/{{ draft.id }}/reminder" class="reminder-form" hx-boost="false">
+              <label class="field"><span>{{ 'Change due date' if reminder else 'Set due date' }}</span><input class="input" name="due_date" type="date" value="{{ reminder.record.due_date.isoformat() if reminder else '' }}" required></label>
+              <button class="btn btn-secondary" type="submit">{{ 'Update reminder' if reminder else 'Set reminder' }}</button>
+            </form>
+            {% if reminder %}<form method="post" action="/drafts/{{ draft.id }}/reminder/clear" hx-boost="false"><button class="btn btn-ghost" type="submit">Clear reminder</button></form>{% endif %}
+          {% endif %}
+        </section>
       {% endif %}
     {% elif draft.draft_type == cosec_report_type %}
       {% set cosec_content = draft.content %}

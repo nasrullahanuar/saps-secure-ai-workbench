@@ -21,7 +21,7 @@
   <nav class="manual-nav" aria-label="Audit task contents">
     <a href="#procedure-reference">Embedded procedures</a>
     <a href="#choose-task">Choose a task</a><a href="#plan-procedures">General IT audit</a><a href="#dbms-audit">DBMS audit</a>
-    <a href="#sdlc-audit">SDLC audit</a><a href="#purchases-audit">Purchases</a><a href="#sales-audit">Sales</a><a href="#risk-note">Ledger risk note</a><a href="#fee-estimates">Hours and fees</a><a href="#audit-review">Review and approval</a><a href="#frameworks">Standards</a>
+    <a href="#sdlc-audit">SDLC audit</a><a href="#purchases-audit">Purchases</a><a href="#sales-audit">Sales</a><a href="#risk-note">Ledger risk note</a><a href="#due-reminders">Due reminders</a><a href="#fee-estimates">Hours and fees</a><a href="#audit-review">Review and approval</a><a href="#frameworks">Standards</a>
   </nav>
 
   <section class="card card-body" id="choose-task">
@@ -265,6 +265,18 @@
       ("Confirm before issue", "Confirm the engagement scope, applicable taxes, expenses and billing terms with the partner. The proposal is an estimate, not an invoice, engagement acceptance or audit conclusion.")
     ], "Audit effort and fee proposal flow") }}
     <p><strong>Controls:</strong> proposals are limited to the preparer's assigned audit engagement, use a separate partner approval from the audit report, lock while under review, and cannot be downloaded until independently approved. Revised versions require fresh partner approval. If you revise the linked audit task report, recalculate the estimate because the previous fee approval becomes stale.</p>
+  </section>
+
+  <section class="card card-body" id="due-reminders">
+    <h2>Set an audit task due-date reminder</h2>
+    <p>After you generate a System Audit AI task, open <strong>My Drafts</strong>, find its task card and set a due date. You can change or clear the reminder. Dates are evaluated using the workbench's local business date.</p>
+    {{ flow([
+      ("Choose a task deadline", "Enter the planned completion date on the audit task card. The reminder is linked to that task and its assigned audit engagement."),
+      ("See the dot", "A red dot marks overdue or due-today work. An amber dot marks work due within the next seven days. A blue dot marks a later scheduled date."),
+      ("Open My Drafts to act", "The dashboard and My Drafts navigation show a count for overdue and next-seven-day tasks. My Drafts shows the date and status beside each task."),
+      ("Complete or clear", "Approved tasks no longer count as open reminders. Clear or change a date when the plan changes.")
+    ], "Audit task reminder flow") }}
+    <p>These reminders are in-app indicators that update when you open a page. They do not send email, SMS or operating-system push notifications. A reminder does not change report approval or automatically mark work complete.</p>
   </section>
 
   <section class="card card-body" id="audit-review">

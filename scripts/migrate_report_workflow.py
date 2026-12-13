@@ -8,7 +8,7 @@ from sqlalchemy.engine import URL
 from sqlalchemy.orm import Session
 
 from app.audit_chain import verify_audit_chain
-from app.models import AccountSessionState, ComplianceTask, CorporateDocumentProfile, DeletionRequest, ReportReviewVersion, ReportVersion
+from app.models import AccountSessionState, AuditTaskReminder, ComplianceTask, CorporateDocumentProfile, DeletionRequest, ReportReviewVersion, ReportVersion
 
 
 def migrate(path: Path, *, administration: bool = False, cosec: bool = False) -> None:
@@ -30,6 +30,7 @@ def migrate(path: Path, *, administration: bool = False, cosec: bool = False) ->
                     raise ValueError(message)
             ReportVersion.__table__.create(connection, checkfirst=True)
             ReportReviewVersion.__table__.create(connection, checkfirst=True)
+            AuditTaskReminder.__table__.create(connection, checkfirst=True)
             if administration or cosec:
                 AccountSessionState.__table__.create(connection, checkfirst=True)
                 DeletionRequest.__table__.create(connection, checkfirst=True)

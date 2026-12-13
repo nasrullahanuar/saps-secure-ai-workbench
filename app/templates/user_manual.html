@@ -20,7 +20,7 @@
     {% if show_staff %}<a href="#overview">Workflow diagram</a>{% endif %}<a href="#start">Get started</a>
     {% if show_staff %}<a href="#staff">{% if show_admin %}Staff workflows{% else %}Your workflow{% endif %}</a><a href="#how-ai-works">How the AI works</a>{% endif %}
     {% if show_review %}<a href="#review">Partner review</a>{% endif %}
-    {% if show_admin %}<a href="#admin">IT administration</a>{% endif %}<a href="#troubleshoot">Troubleshooting</a>
+    <a href="#app-help">Ask app help</a>{% if show_admin %}<a href="#admin">IT administration</a>{% endif %}<a href="#troubleshoot">Troubleshooting</a>
   </nav>
 
   {% if show_staff %}
@@ -51,6 +51,17 @@
     <p>Use fictional records throughout the lab. Keep authenticator keys private and sign out before switching accounts on a shared computer.</p>
   </section>
 
+  <section class="card card-body" id="app-help">
+    <h2>Ask the workbench app-help assistant</h2>
+    <p>Select <strong>Ask app help</strong> at the bottom of a signed-in page. Ask about navigation, workflows, approvals or how to use a feature. Ask a follow-up in the same chat, and use the manual links under an answer to read more.</p>
+    {{ flow([
+      ("Ask about the app", "Type a short how-to question. The assistant receives the rendered User Manual for your role; Audit Staff also receive the Audit Task Guide, and IT administrators receive System Documentation."),
+      ("Find manual guidance", "The workbench selects relevant passages from those manuals and asks the configured local Ollama model to answer from those passages."),
+      ("Check the linked source", "Open the manual link shown with the answer. If the manuals do not cover your question, the assistant should say it does not know.")
+    ], "App-help assistant flow") }}
+    <p>The assistant cannot search client documents, engagement records or credentials. Keep client information, personal identifiers, passwords and authenticator keys out of your question. Chat messages are not saved as audit evidence.</p>
+  </section>
+
   {% if show_staff %}
   <section class="card card-body" id="staff">
     <h2>{% if show_admin %}Staff workflows{% else %}{{ role_titles[user.role] }} workflow{% endif %}</h2>
@@ -66,6 +77,7 @@
       <p>In <strong>System Audit AI</strong>, open one audit document and generate preliminary audit procedures. Use <strong>Audit exception risk note</strong> on the same page to review ledger indicators across an engagement. <a href="/profile/manual/audit">Explore both audit tasks and sample outcomes</a>.</p>
       <p>Use the task selector to find the right workflow, download its sample and see what to test. Choose <a href="/profile/manual/audit#dbms-audit">DBMS</a> for database controls, <a href="/profile/manual/audit#sdlc-audit">SDLC</a> for development and releases, or the <a href="/profile/manual/audit#risk-note">ledger risk note</a> for transaction flags. See the <a href="/profile/manual/audit#frameworks">ITAF, COBIT and auditing references</a> before documenting your criteria.</p>
       <p>For an audit task estimate, open its card in <strong>My Drafts</strong> and use <a href="/profile/manual/audit#fee-estimates">Hours and fees</a>. Enter phase hours and a firm-authorized rate. A partner must approve the fee version before it can be downloaded for client submission.</p>
+      <p>Set a due date on an open audit task in <strong>My Drafts</strong>. A colored dot marks overdue, due-today, and next-seven-day tasks on the task card, dashboard and My Drafts navigation. Approved tasks stop generating reminders. <a href="/profile/manual/audit#due-reminders">See the reminder guide</a>.</p>
     </details>
     {% endif %}
     {% if show_accounting %}

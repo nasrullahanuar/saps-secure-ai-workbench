@@ -13,7 +13,8 @@ USER_GUIDES = {"app/templates/user_manual.html", "app/templates/audit_manual.htm
 SYSTEM_GUIDE = "app/templates/system_documentation.html"
 PUBLIC_WORKFLOWS = {
     "app/main.py", "app/system_audit.py", "app/workflow_policy.py", "app/report_workflow.py",
-    "app/ledger_checks.py", "app/audit_fees.py", "app/department_reports.py", "app/document_extraction.py",
+    "app/ledger_checks.py", "app/audit_fees.py", "app/app_help.py", "app/operations.py",
+    "app/department_reports.py", "app/document_extraction.py",
     "app/retrieval.py", "app/cosec.py", "app/auth.py", "app/permissions.py",
 }
 

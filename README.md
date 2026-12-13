@@ -30,6 +30,7 @@ Update `app/templates/user_manual.html` and the affected task guide alongside us
 - **Identity and access.** SQLite stores accounts and client/service assignments. Argon2 password verification, session expiry, account state, roles, and the relevant assignment guard protected actions. TOTP MFA is required by default. Account status changes, role changes, recovery, and database restore revoke affected sessions.
 - **Document handling.** Server-side extraction and scanning redact detected values before storage. Chroma separates indexes by client and service line and filters query results by scope.
 - **Local AI.** The app uses Ollama at `http://127.0.0.1:11434` and applies a Python socket egress guard. Departmental workflows save cited reports for independent review.
+- **App help and audit reminders.** The signed-in help assistant answers from the manuals available to that role using the local Ollama model; it has no client-document retrieval. Audit Staff can set task due dates and see overdue or next-seven-day reminder dots in the dashboard, navigation and task list.
 - **Operations.** Hash-chained audit logs, role-restricted encrypted backup and offline recovery, and separate partner authorization and IT execution for client deletion.
 
 Application code and templates are under `app/`, fixtures and maintenance commands under `scripts/`, and tests under `tests/`. The acceptance runner writes filtered reports to `evidence/`.

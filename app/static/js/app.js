@@ -152,4 +152,73 @@
   document.querySelectorAll("[data-print-page]").forEach((button) => {
     button.addEventListener("click", () => window.print());
   });
+
+  document.querySelectorAll("[data-app-help]").forEach((widget) => {
+    const toggle = widget.querySelector("[data-help-toggle]");
+    const close = widget.querySelector("[data-help-close]");
+    const panel = widget.querySelector("[data-help-panel]");
+    const form = widget.querySelector("[data-help-form]");
+    const input = form && form.elements.question;
+    const messages = widget.querySelector("[data-help-messages]");
+    const status = widget.querySelector("[data-help-status]");
+    const send = widget.querySelector("[data-help-send]");
+    const history = [];
+    if (!toggle || !panel || !form || !input || !messages || !status || !send) return;
+
+    const setOpen = (open) => {
+      panel.hidden = !open;
+      toggle.setAttribute("aria-expanded", String(open));
+      if (open) input.focus();
+    };
+    const appendMessage = (role, content, sources = []) => {
+      const group = document.createElement("div");
+      const bubble = document.createElement("p");
+      bubble.className = "help-message " + (role === "user" ? "help-user" : "help-assistant");
+      bubble.textContent = content;
+      group.appendChild(bubble);
+      if (sources.length) {
+        const links = document.createElement("div");
+        links.className = "help-sources";
+        sources.forEach((source) => {
+          const link = document.createElement("a");
+          link.className = "btn btn-secondary";
+          link.href = source.url;
+          link.textContent = source.label;
+          links.appendChild(link);
+        });
+        group.appendChild(links);
+      }
+      messages.appendChild(group);
+      messages.scrollTop = messages.scrollHeight;
+    };
+    toggle.addEventListener("click", () => setOpen(panel.hidden));
+    if (close) close.addEventListener("click", () => setOpen(false));
+    form.addEventListener("submit", async (event) => {
+      event.preventDefault();
+      const question = input.value.trim();
+      if (!question) return;
+      appendMessage("user", question);
+      input.value = "";
+      status.textContent = "Checking the manuals…";
+      send.disabled = true;
+      try {
+        const response = await fetch("/help/chat", {
+          method: "POST",
+          credentials: "same-origin",
+          headers: { "Content-Type": "application/json", "Accept": "application/json" },
+          body: JSON.stringify({ question, history: history.slice(-6) }),
+        });
+        const result = await response.json();
+        if (!response.ok || result.error) throw new Error(result.error || "The help assistant could not answer.");
+        appendMessage("assistant", result.answer, result.sources || []);
+        history.push({ role: "user", content: question }, { role: "assistant", content: result.answer });
+        status.textContent = "";
+      } catch (error) {
+        appendMessage("assistant", error.message || "App help is unavailable. Open your in-app manual.");
+        status.textContent = "Your question was not saved.";
+      } finally {
+        send.disabled = false;
+      }
+    });
+  });
 })();
