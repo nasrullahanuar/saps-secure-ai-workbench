@@ -153,6 +153,46 @@
     button.addEventListener("click", () => window.print());
   });
 
+  document.querySelectorAll("[data-audit-job]").forEach((panel) => {
+    const message = panel.querySelector("[data-audit-job-message]");
+    const link = panel.querySelector("[data-audit-job-link]");
+    const statusUrl = panel.dataset.statusUrl;
+    if (!message || !link || !statusUrl) return;
+    let delay = 1500;
+    const poll = async () => {
+      try {
+        const response = await fetch(statusUrl, {
+          credentials: "same-origin",
+          headers: { "Accept": "application/json" },
+          cache: "no-store",
+        });
+        if (!response.ok) throw new Error("Audit task status is unavailable. Refresh this page to check again.");
+        const result = await response.json();
+        if (result.status === "completed") {
+          message.textContent = "Audit procedures are ready for auditor review.";
+          link.href = result.draft_url;
+          link.textContent = "Open generated draft";
+          link.hidden = false;
+          return;
+        }
+        if (result.status === "failed") {
+          message.textContent = result.error || "Audit analysis failed. Please retry.";
+          panel.classList.add("alert-error");
+          return;
+        }
+        message.textContent = result.status === "running"
+          ? "The local model is analyzing the document. This may take a few minutes."
+          : "Audit procedures are queued for the local model.";
+        delay = Math.min(delay * 1.4, 6000);
+      } catch (error) {
+        message.textContent = error.message || "Audit task status is temporarily unavailable.";
+        delay = Math.min(delay * 1.6, 10000);
+      }
+      window.setTimeout(poll, delay);
+    };
+    window.setTimeout(poll, delay);
+  });
+
   document.querySelectorAll("[data-app-help]").forEach((widget) => {
     const toggle = widget.querySelector("[data-help-toggle]");
     const close = widget.querySelector("[data-help-close]");

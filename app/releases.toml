@@ -1,4 +1,14 @@
 [[releases]]
+version = "0.6.7"
+date = 2026-12-13
+title = "Queued audit procedure generation"
+changes = [
+  "Run document-based audit analysis as a tracked background job with live status updates, so the browser and classroom tunnel do not wait on Ollama generation.",
+  "Bound audit model context and report size and show safe timeout and model failure guidance.",
+  "Recheck audit scope before saving generated drafts and document the updated user and system workflow.",
+]
+
+[[releases]]
 version = "0.6.6"
 date = 2026-12-13
 title = "Role-scoped app help and audit reminders"

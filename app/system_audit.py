@@ -9,7 +9,7 @@ from app.prompt_security import wrap_untrusted_source
 from app.scanner import scan_text
 
 
-Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)]
+Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 RiskLevel = Literal["High", "Medium", "Low"]
 MAX_AUDIT_BYTES = 44000
 AuditFocus = Literal["general", "dbms", "sdlc", "purchases", "sales"]
@@ -94,7 +94,7 @@ class AuditProcedure(BaseModel):
     likelihood: Text
     risk_justification: Text
     objective: Text
-    steps: list[Text] = Field(min_length=2)
+    steps: list[Text] = Field(min_length=2, max_length=6)
     technique: Text
     required_evidence: Text
     expected_condition: Text
@@ -111,8 +111,8 @@ class AuditReport(BaseModel):
     technical_controls: Text
     overall_risk: RiskLevel
     overall_justification: Text
-    missing_information: list[Text]
-    procedures: list[AuditProcedure] = Field(min_length=1)
+    missing_information: list[Text] = Field(max_length=12)
+    procedures: list[AuditProcedure] = Field(min_length=1, max_length=8)
 
 
 class InvalidAuditReport(Exception):

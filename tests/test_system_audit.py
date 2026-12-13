@@ -52,6 +52,8 @@ class RecordingModel:
         self.calls.append((messages, schema))
         if self.failure == "offline":
             raise ConnectionError
+        if self.failure == "timeout":
+            raise TimeoutError
         allowed = schema["$defs"]["AuditProcedure"]["properties"]["framework_alignment"].get("enum")
         alignment = allowed[1] if allowed else "COSO control activities"
         if self.failure == "bad_objective":
@@ -109,13 +111,22 @@ def audit_url(client, client_id, extension):
     return path + "/audit" + scope
 
 
+def generated_draft(client, response):
+    job = re.search(r'data-audit-job="(\d+)"', response.text)
+    assert job, response.text
+    status = client.get(f"/audit-jobs/{job[1]}")
+    assert status.status_code == 200, status.text
+    result = status.json()
+    assert result["status"] == "completed", result
+    return result["draft_url"], int(result["draft_url"].rsplit("-", 1)[1])
+
+
 def test_audit_fee_estimate_requires_partner_approval_before_client_export(tmp_path):
     model = RecordingModel()
     browser, db_url, client_id, _ = make_client(tmp_path, model)
     result = browser.post(audit_url(browser, client_id, "txt"))
-    draft_match = re.search(r'href="(/drafts)#draft-(\d+)"', result.text)
-    assert draft_match
-    draft_id = int(draft_match[2])
+    assert result.status_code == 202
+    _, draft_id = generated_draft(browser, result)
     draft_url = f"/drafts/{draft_id}"
     assert "Audit hours and client fee estimate" in browser.get("/drafts").text
 
@@ -177,14 +188,15 @@ def test_upload_to_rendered_report(tmp_path, extension):
     model = RecordingModel()
     client, _, client_id, _ = make_client(tmp_path, model)
     response = client.post(audit_url(client, client_id, extension))
-    assert response.status_code == 200, response.text
+    assert response.status_code == 202, response.text
+    generated_draft(client, response)
     messages, schema = model.calls[0]
     assert SOURCE in messages[1]["content"]
     assert "unrelated-name" not in messages[1]["content"]
     assert "procedures" in schema["required"]
-    for label in ["Self-approved changes", "Expected control condition", "Verified audit findings",
-                  "Download is available", "Audit Evidence", "Procedure flow"]:
-        assert label in response.text
+    draft_page = client.get("/drafts")
+    for label in ["Expected control condition", "Verified audit findings", "Audit Evidence", "Procedure flow"]:
+        assert label in draft_page.text
 
 
 def test_audit_and_ingestion_errors(tmp_path):
@@ -198,9 +210,27 @@ def test_audit_and_ingestion_errors(tmp_path):
     assert client.post(url.replace(f"client_id={client_id}", f"client_id={other_id}")).status_code == 403
     assert not model.calls
     model.failure = "offline"
-    assert client.post(url).status_code == 503
+    failed = client.post(url)
+    assert failed.status_code == 202
+    offline_job = re.search(r'data-audit-job="(\d+)"', failed.text)
+    assert offline_job
+    offline_status = client.get(f"/audit-jobs/{offline_job[1]}")
+    assert offline_status.json()["status"] == "failed"
+    assert "Ollama" in offline_status.json()["error"]
+    assert client.get(f"/audit-jobs/{offline_job[1]}").status_code == 200
+    model.failure = "timeout"
+    timed_out = client.post(url)
+    timeout_job = re.search(r'data-audit-job="(\d+)"', timed_out.text)
+    assert timeout_job
+    timeout_status = client.get(f"/audit-jobs/{timeout_job[1]}")
+    assert timeout_status.json()["status"] == "failed"
+    assert "timed out" in timeout_status.json()["error"]
     model.failure = "ungrounded"
-    assert client.post(url).status_code == 502
+    ungrounded = client.post(url)
+    ungrounded_job = re.search(r'data-audit-job="(\d+)"', ungrounded.text)
+    assert ungrounded_job
+    assert client.get(f"/audit-jobs/{ungrounded_job[1]}").json()["status"] == "failed"
+    assert "incomplete or ungrounded" in client.get(f"/audit-jobs/{ungrounded_job[1]}").json()["error"]
 
 
 def test_scanned_pdf_uses_ocr_and_explains_missing_ocr(tmp_path, monkeypatch):
@@ -248,8 +278,10 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
         assert client.post(url, data={"audit_focus": "unsupported"}).status_code == 422
         assert not model.calls
     result = client.post(url, data={"audit_focus": focus} if focus else None)
-    assert result.status_code == 200
-    assert f"<h2>Preliminary {heading} report</h2>" in result.text
+    assert result.status_code == 202
+    draft_url_fragment, draft_id = generated_draft(client, result)
+    draft_page = client.get("/drafts")
+    assert f"<h2>Preliminary {heading} report</h2>" in draft_page.text
     instructions = model.calls[0][0][0]["content"]
     if guidance:
         assert f'value="{focus}" selected' in result.text
@@ -260,16 +292,18 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
         allowed = model.calls[0][1]["$defs"]["AuditProcedure"]["properties"]["framework_alignment"]["enum"]
         assert allowed == (["", "DSS05", "BAI06", "DSS04"] if focus == "dbms" else
                            ["", "BAI02", "BAI03", "BAI06", "BAI07"])
-        assert "Suggested COBIT 2019 objective" in result.text
+        assert "Suggested COBIT 2019 objective" in draft_page.text
         model.failure = "bad_objective"
         rejected = client.post(url, data={"audit_focus": focus})
-        assert rejected.status_code == 502 and "Saved as" not in rejected.text
+        rejected_job = re.search(r'data-audit-job="(\d+)"', rejected.text)
+        assert rejected.status_code == 202 and rejected_job
+        rejected_status = client.get(f"/audit-jobs/{rejected_job[1]}")
+        assert rejected_status.json()["status"] == "failed"
+        assert "incomplete or ungrounded" in rejected_status.json()["error"]
     if focus in {"purchases", "sales"}:
-        assert "Auditor assessment pending." in result.text
-        assert "Information to obtain" in result.text
-    draft = re.search(r'href="(/drafts)#draft-(\d+)"', result.text)
-    assert draft
-    draft_url = f"{draft[1]}/{draft[2]}"
+        assert "Auditor assessment pending." in draft_page.text
+        assert "Information to obtain" in draft_page.text
+    draft_url = f"/drafts/{draft_id}"
     assert client.get(draft_url + "/export").status_code == 409
     assert client.post(draft_url + "/review").status_code == 403
 
@@ -309,6 +343,8 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
 def test_live_ollama_audit_workflow(tmp_path):
     client, _, client_id, _ = make_client(tmp_path)
     response = client.post(audit_url(client, client_id, "pdf"))
-    assert response.status_code == 200, response.text
-    assert "Overall preliminary risk assessment" in response.text
-    assert "Nimbus" in response.text.split('class="audit-report"', 1)[1].split("</article>", 1)[0]
+    assert response.status_code == 202, response.text
+    _, draft_id = generated_draft(client, response)
+    draft = client.get("/drafts")
+    assert "Overall preliminary risk assessment" in draft.text
+    assert "Nimbus" in draft.text.split('class="audit-report"', 1)[1].split("</article>", 1)[0]

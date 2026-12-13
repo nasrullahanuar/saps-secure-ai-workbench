@@ -21,7 +21,7 @@ from app.egress_guard import install_egress_guard
 
 install_egress_guard()
 
-from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
+from fastapi import BackgroundTasks, Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
@@ -47,7 +47,7 @@ from app.database import begin_write, initialize_database
 from app.department_reports import accounting_analysis, accounting_checks, compliance_report
 from app.document_extraction import ExtractionError, SUPPORTED_SUFFIXES, extract_text
 from app.models import (
-    Approval, AuditFeeProposal, AuditLog, AuditTaskReminder, Client, ComplianceTask, CorporateDocumentProfile, DeletionRequest, Document, Draft, DraftCitation, Engagement,
+    Approval, AuditFeeProposal, AuditGenerationJob, AuditLog, AuditTaskReminder, Client, ComplianceTask, CorporateDocumentProfile, DeletionRequest, Document, Draft, DraftCitation, Engagement,
     IndependenceReview, ReportReviewVersion, ReportVersion, User,
 )
 from app.models import utc_now
@@ -1926,8 +1926,143 @@ def create_app(
             "submitted_prompt": "",
         }, status_code=status_code)
 
+    def mark_audit_job_failed(job_session: Session, job: AuditGenerationJob,
+                              error_message: str, reason: str) -> None:
+        job.status = "failed"
+        job.error_message = error_message
+        job.completed_at = utc_now()
+        audit_event(job_session, job.user_id, "system_audit_failed", {
+            "job_id": job.id, "document_id": job.document_id, "client_id": job.client_id,
+            "service_line": job.service_line, "draft_type": AUDIT_PROFILES[job.audit_focus].draft_type,
+            "reason": reason or "analysis_failed",
+        })
+
+    def finish_audit_job(job_id: int, *, error_message: str = "", reason: str = "") -> None:
+        with factory() as job_session:
+            job = job_session.get(AuditGenerationJob, job_id)
+            if job is not None and job.status in {"queued", "running"}:
+                mark_audit_job_failed(job_session, job, error_message, reason)
+
+    def run_audit_generation(job_id: int) -> None:
+        with factory() as job_session:
+            job = job_session.get(AuditGenerationJob, job_id)
+            if job is None or job.status != "queued":
+                return
+            user = job_session.get(User, job.user_id)
+            if user is None or not user.is_active or user.role != "audit_staff":
+                mark_audit_job_failed(job_session, job, "The audit assignment is no longer active.", "account_inactive")
+                return
+            try:
+                found = retrieval_service.document_by_id(
+                    job_session, user.id, job.client_id, job.service_line, job.document_id,
+                )
+            except AccessDenied:
+                found = None
+            if found is None:
+                mark_audit_job_failed(job_session, job, "The assigned audit document is no longer available.",
+                                      "document_access_changed")
+                return
+            document, content = found
+            if not content.strip():
+                mark_audit_job_failed(job_session, job, "This document contains no readable text.", "empty_document")
+                return
+            if len(content.encode("utf-8")) > MAX_AUDIT_BYTES:
+                mark_audit_job_failed(
+                    job_session, job,
+                    "This document exceeds the audit model input limit. Split it into smaller sections and upload them separately.",
+                    "input_too_large",
+                )
+                return
+            begin_write(job_session)
+            job.status = "running"
+            job.started_at = utc_now()
+            job_session.commit()
+            audit_focus = job.audit_focus
+
+        try:
+            report = analyze_document(local_ollama, content, focus=audit_focus)
+        except InvalidAuditReport:
+            finish_audit_job(
+                job_id,
+                error_message="The local model returned an incomplete or ungrounded report. Try again or split the document.",
+                reason="invalid_model_output",
+            )
+            return
+        except Exception as exc:
+            timed_out = "timeout" in type(exc).__name__.lower()
+            finish_audit_job(
+                job_id,
+                error_message=(
+                    "Local audit analysis timed out. The task will remain available; retry with a smaller document or ask IT to check Ollama."
+                    if timed_out else
+                    "Local audit analysis is unavailable. Check that Ollama is running and the configured audit model is installed."
+                ),
+                reason="model_timeout" if timed_out else "model_unavailable",
+            )
+            return
+
+        with factory() as save_session:
+            job = save_session.get(AuditGenerationJob, job_id)
+            if job is None or job.status != "running":
+                return
+            begin_write(save_session)
+            user = save_session.get(User, job.user_id)
+            if user is None or not user.is_active or user.role != "audit_staff":
+                mark_audit_job_failed(save_session, job, "The audit assignment is no longer active.", "account_inactive")
+                return
+            try:
+                retrieval_service.authorize(save_session, user.id, job.client_id, job.service_line)
+            except AccessDenied:
+                mark_audit_job_failed(save_session, job, "The assigned audit engagement is no longer available.",
+                                      "assignment_changed")
+                return
+            scoped_document = save_session.scalar(select(Document).where(
+                Document.id == job.document_id, Document.client_id == job.client_id,
+                Document.service_line == job.service_line,
+                Document.ingestion_status.in_(("accepted", "redacted")),
+            ))
+            if scoped_document is None:
+                mark_audit_job_failed(save_session, job, "The audit document is no longer available.",
+                                      "document_removed")
+                return
+            profile = AUDIT_PROFILES[job.audit_focus]
+            draft = Draft(
+                client_id=job.client_id, service_line=job.service_line, draft_type=profile.draft_type,
+                content=report.model_dump_json(), status="draft", prepared_by=user.id,
+            )
+            save_session.add(draft)
+            save_session.flush()
+            for number, procedure in enumerate(report.procedures, 1):
+                save_session.add(DraftCitation(
+                    draft_id=draft.id, document_id=job.document_id,
+                    chunk_id=f"D{job.document_id}:P{number}", source_excerpt=procedure.source_excerpt,
+                ))
+            job.status = "completed"
+            job.draft_id = draft.id
+            job.error_message = ""
+            job.completed_at = utc_now()
+            audit_event(save_session, user.id, "draft_created", {
+                "job_id": job.id, "draft_id": draft.id, "document_id": job.document_id,
+                "client_id": job.client_id, "service_line": job.service_line,
+                "draft_type": profile.draft_type, "citation_count": len(report.procedures),
+            })
+
+    @application.get("/audit-jobs/{job_id}")
+    def audit_job_status(job_id: int, session: Session = Depends(db_session),
+                         user: User = Depends(require_audit)):
+        job = session.get(AuditGenerationJob, job_id)
+        if job is None or job.user_id != user.id:
+            raise HTTPException(status_code=404, detail="Audit task not found.")
+        payload = {"status": job.status}
+        if job.status == "completed":
+            payload["draft_url"] = f"/drafts#draft-{job.draft_id}"
+        elif job.status == "failed":
+            payload["error"] = job.error_message or "Audit analysis failed. Please retry."
+        return JSONResponse(payload, headers={"Cache-Control": "no-store"})
+
     @application.post(
-        "/documents/{document_id}/audit", response_class=HTMLResponse, dependencies=[Depends(require_audit)],
+        "/documents/{document_id}/audit", response_class=HTMLResponse,
+        status_code=202, dependencies=[Depends(require_audit)],
     )
     @application.get("/documents/{document_id}", response_class=HTMLResponse)
     def document_view(
@@ -1935,6 +2070,7 @@ def create_app(
         request: Request,
         client_id: int,
         service_line: str,
+        background_tasks: BackgroundTasks,
         audit_focus: AuditFocus = Form("general"),
         session: Session = Depends(db_session), user: User = Depends(require_business),
     ):
@@ -1956,47 +2092,38 @@ def create_app(
             }, status_code=404)
         document, content = found
         profile = AUDIT_PROFILES[audit_focus]
-        report, saved_draft, error, status = None, None, None, 200
+        report, saved_draft, audit_job, error, status = None, None, None, None, 200
         if request.method == "POST":
             if not content.strip():
                 error, status = "This document contains no readable text.", 422
             elif len(content.encode("utf-8")) > MAX_AUDIT_BYTES:
                 error, status = "This document exceeds the audit model input limit. Split it into smaller sections and upload them separately.", 422
             else:
+                begin_write(session)
                 try:
-                    report = analyze_document(local_ollama, content, focus=audit_focus)
-                except InvalidAuditReport:
-                    error, status = "The local model returned an incomplete or ungrounded report. Try generating again.", 502
-                except Exception:
-                    error, status = "Local audit analysis is unavailable. Check that Ollama is running and the configured audit model is installed.", 503
-                if report:
-                    begin_write(session)
-                    # Recheck assignment after the model call and before persisting or displaying output.
-                    try:
-                        retrieval_service.authorize(session, user.id, client_id, service_line)
-                    except AccessDenied:
-                        return PlainTextResponse("Access denied", status_code=403)
-                    saved_draft = Draft(
-                        client_id=client_id, service_line=service_line, draft_type=profile.draft_type,
-                        content=report.model_dump_json(), status="draft", prepared_by=user.id,
+                    retrieval_service.authorize(session, user.id, client_id, service_line)
+                except AccessDenied:
+                    return PlainTextResponse("Access denied", status_code=403)
+                audit_job = session.scalar(select(AuditGenerationJob).where(
+                    AuditGenerationJob.user_id == user.id,
+                    AuditGenerationJob.document_id == document.id,
+                    AuditGenerationJob.audit_focus == audit_focus,
+                    AuditGenerationJob.status.in_(("queued", "running")),
+                ).order_by(AuditGenerationJob.id.desc()).limit(1))
+                if audit_job is None:
+                    audit_job = AuditGenerationJob(
+                        user_id=user.id, document_id=document.id, client_id=client_id,
+                        service_line=service_line, audit_focus=audit_focus, status="queued",
                     )
-                    session.add(saved_draft)
+                    session.add(audit_job)
                     session.flush()
-                    for number, procedure in enumerate(report.procedures, 1):
-                        session.add(DraftCitation(
-                            draft_id=saved_draft.id, document_id=document.id,
-                            chunk_id=f"D{document.id}:P{number}", source_excerpt=procedure.source_excerpt,
-                        ))
-                    audit_event(session, user.id, "draft_created", {
-                        "draft_id": saved_draft.id, "document_id": document.id,
+                    audit_event(session, user.id, "system_audit_queued", {
+                        "job_id": audit_job.id, "document_id": document.id,
                         "client_id": client_id, "service_line": service_line,
-                        "draft_type": profile.draft_type, "citation_count": len(report.procedures),
+                        "draft_type": profile.draft_type,
                     })
-                else:
-                    audit_event(session, user.id, "system_audit_failed", {
-                        "document_id": document.id, "client_id": client_id,
-                        "service_line": service_line, "status": status, "draft_type": profile.draft_type,
-                    })
+                    background_tasks.add_task(run_audit_generation, audit_job.id)
+                status = 202
         return templates.TemplateResponse(request, "document_view.html", {
             "user": user,
             "document": document,
@@ -2004,6 +2131,7 @@ def create_app(
             "audit_report": report,
             "audit_profile": profile,
             "audit_focus": audit_focus,
+            "audit_job": audit_job,
             "audit_error": error,
             "saved_draft": saved_draft,
         }, status_code=status, headers={"Cache-Control": "no-store"})

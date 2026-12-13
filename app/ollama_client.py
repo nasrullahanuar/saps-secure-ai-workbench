@@ -92,6 +92,6 @@ class LocalOllamaClient:
     def structured_chat(self, messages: list[dict[str, str]], schema: dict) -> str:
         response = self.audit_client.chat(
             model=self.audit_model, messages=messages, stream=False, format=schema,
-            options={"temperature": 0, "num_ctx": 32768, "num_predict": 8192},
+            options={"temperature": 0, "num_ctx": 16384, "num_predict": 4096},
         )
         return response.message.content or ""

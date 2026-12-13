@@ -12,7 +12,7 @@ from app.cosec import business_today
 from app.database import initialize_database
 from app.main import create_app
 from app.models import User
-from test_system_audit import RecordingModel, audit_url, make_client
+from test_system_audit import RecordingModel, audit_url, generated_draft, make_client
 
 
 class AppHelpModel:
@@ -32,11 +32,8 @@ class AppHelpModel:
 def test_audit_task_reminders_show_dots_and_update_for_demo_audit(tmp_path):
     browser, _, client_id, _ = make_client(tmp_path, RecordingModel())
     generated = browser.post(audit_url(browser, client_id, "txt"))
-    assert generated.status_code == 200
-    import re
-    draft_match = re.search(r'href="(/drafts)#draft-(\d+)"', generated.text)
-    assert draft_match
-    draft_id = int(draft_match[2])
+    assert generated.status_code == 202
+    _, draft_id = generated_draft(browser, generated)
 
     due_soon = (business_today() + timedelta(days=3)).isoformat()
     saved = browser.post(f"/drafts/{draft_id}/reminder", data={"due_date": due_soon}, follow_redirects=False)

@@ -10,7 +10,7 @@ from uuid import uuid4
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
-from app.models import Approval, AuditFeeProposal, AuditLog, AuditTaskReminder, Client, ComplianceTask, CorporateDocumentProfile, Document, Draft, DraftCitation, Engagement, ReportReviewVersion, ReportVersion, utc_now
+from app.models import Approval, AuditFeeProposal, AuditGenerationJob, AuditLog, AuditTaskReminder, Client, ComplianceTask, CorporateDocumentProfile, Document, Draft, DraftCitation, Engagement, ReportReviewVersion, ReportVersion, utc_now
 
 
 def secure_delete_client(session: Session, data_dir: Path | str, client_id: int, actor_user_id: int,
@@ -41,6 +41,7 @@ def secure_delete_client(session: Session, data_dir: Path | str, client_id: int,
 
     engagement_ids = select(Engagement.id).where(Engagement.client_id == client_id)
     session.execute(ComplianceTask.__table__.delete().where(ComplianceTask.engagement_id.in_(engagement_ids)))
+    session.execute(AuditGenerationJob.__table__.delete().where(AuditGenerationJob.client_id == client_id))
     if document_ids:
         session.execute(CorporateDocumentProfile.__table__.delete().where(
             CorporateDocumentProfile.document_id.in_(document_ids),

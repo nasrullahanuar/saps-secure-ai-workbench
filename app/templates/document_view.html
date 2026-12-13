@@ -15,6 +15,12 @@
       {% set audit_service_line = document.service_line %}
       {% include 'partials/system_audit_form.html' %}
       {% if audit_error %}<p class="alert alert-error" role="alert">{{ audit_error }}</p>{% endif %}
+      {% if audit_job %}
+        <div class="alert alert-info" role="status" data-audit-job="{{ audit_job.id }}" data-status-url="/audit-jobs/{{ audit_job.id }}">
+          <span data-audit-job-message>Audit procedures are being prepared by the local model. This page will update when the draft is ready.</span>
+          <a data-audit-job-link hidden></a>
+        </div>
+      {% endif %}
       {% if audit_report %}
         <p>Saved as <a href="/drafts#draft-{{ saved_draft.id }}">draft #{{ saved_draft.id }}</a>. Download is available from the draft register after independent review and approval.</p>
         {% set report_label = 'Document ' ~ document.id ~ ' · Client ' ~ document.client_id ~ ' · ' ~ (document.service_line | title) %}
