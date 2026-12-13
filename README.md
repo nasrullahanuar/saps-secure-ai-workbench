@@ -204,7 +204,7 @@ Run `python -m scripts.generate_synthetic_data` to create the generated samples.
 
 To draft DBMS or SDLC audit procedures, open the matching working paper under **System Audit AI**, select its **Audit focus**, and choose **Generate Audit Procedures**. Verify the cited observation, perform the evidence checks, and submit the reviewed draft. These workflows use registered working papers as evidence and preserve the focus through partner approval and export.
 
-Audit procedure generation is queued so the browser does not wait on a long Ollama request. Keep the page open for its progress update; open the completed draft from **My Drafts**. If the task reports a timeout, retry with a smaller paper and ask IT to check the local Ollama model if it repeats.
+Audit procedure generation is queued so the browser does not wait on a long Ollama request. The local model returns one concise priority procedure with citations restricted to source lines. Keep the page open for its progress update; open the completed draft from **My Drafts**. If the task reports a timeout, retry with a smaller paper and ask IT to check the local Ollama model if it repeats.
 
 For purchases and sales, choose the corresponding audit focus. The draft identifies evidence to obtain by assertion. Review the extent of testing, the quality of the underlying records, and any unresolved discrepancies before concluding. [MIA ISA 330](https://mia.org.my/wp-content/uploads/2022/04/MIA_ISA_330.pdf) · [MIA ISA 500](https://mia.org.my/wp-content/uploads/2022/04/ISA_500.pdf)
 

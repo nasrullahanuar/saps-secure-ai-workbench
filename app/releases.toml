@@ -1,4 +1,14 @@
 [[releases]]
+version = "0.6.8"
+date = 2026-12-13
+title = "Faster, grounded audit procedures"
+changes = [
+  "Reduce System Audit AI context and output limits and return one concise priority procedure for better CPU-only response times.",
+  "Constrain generated citations to exact source-line identifiers so unsupported references are rejected before draft creation.",
+  "Update the audit user manual, task guide and system documentation with the shorter report behavior.",
+]
+
+[[releases]]
 version = "0.6.7"
 date = 2026-12-13
 title = "Queued audit procedure generation"

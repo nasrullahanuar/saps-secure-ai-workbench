@@ -79,7 +79,7 @@
 
   <section class="card card-body" id="plan-procedures">
     <h2>Generate preliminary audit procedures</h2>
-    <p>Select <strong>General information systems audit</strong> for an audit plan based on one authorized working paper. From <strong>System Audit AI</strong>, open the paper and select <strong>Generate Audit Procedures</strong>. The request is queued and this page checks task status while the local model works; open the generated draft from My Drafts when it is ready. If the task reports a timeout, retry with a smaller paper or ask IT to check the local Ollama service. The input limit for each focus is 44,000 UTF-8 bytes of extracted text.</p>
+    <p>Select <strong>General information systems audit</strong> for an audit plan based on one authorized working paper. From <strong>System Audit AI</strong>, open the paper and select <strong>Generate Audit Procedures</strong>. The request is queued and this page checks task status while the local model works; open the generated draft from My Drafts when it is ready. The model returns one concise, high-priority procedure to keep generation responsive. Treat the report as a starting point, and use the evidence gaps and Audit Task Guide to plan further work. If the task reports a timeout, retry with a smaller paper or ask IT to check the local Ollama service. The input limit for each focus is 44,000 UTF-8 bytes of extracted text.</p>
     <h3>Scenario: Quarterly access review</h3>
     <p>A fictional access register says a supervisor reviews accounts each quarter. The register shows one review marked pending and contains no sign-off record for that item.</p>
     {{ flow([
