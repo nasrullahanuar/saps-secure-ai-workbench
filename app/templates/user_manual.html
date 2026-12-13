@@ -44,7 +44,7 @@
   <section class="card card-body" id="start">
     <h2>Get started</h2>
     <ol>
-      <li><strong>Open the workbench.</strong> On the host PC, open <code>127.0.0.1:8000</code> in your browser. On a classroom PC, use the active HTTPS link supplied by the host.</li>
+      <li><strong>Open the workbench.</strong> On the host PC, open <code>127.0.0.1:8000</code> in your browser. On a classroom PC, use the active HTTPS link supplied by the host. For a temporary Quick Tunnel, enter its passphrase before signing in.</li>
       <li><strong>Sign in.</strong> Enter your assigned username and password. If prompted, enter the current six-digit code from your authenticator. For first-time enrollment, add the private setup key for your account as a time-based entry.</li>
       <li><strong>Check your role and engagement.</strong> Your role appears next to your profile. A client and service line together define an engagement. The dashboard and available actions depend on your role and active assignments.</li>
     </ol>
@@ -188,7 +188,7 @@
     <dl>
       <dt>Switch between light and dark mode</dt><dd>Use the theme button beside your profile. The workbench keeps your selection as you navigate and remembers it in that browser when local storage is available.</dd>
       <dt>Return to sign-in</dt><dd>Choose Log out in the top bar. The sign-in form opens centered in the browser, ready for the next user.</dd>
-      <dt>The classroom link won’t load</dt><dd>Check that the host PC is awake and online and that the workbench and tunnel are running. Ask for the current HTTPS URL if the tunnel restarted.</dd>
+      <dt>The classroom link won’t load</dt><dd>Check that the host PC is awake and online and that the workbench and tunnel are running. Ask for the current HTTPS URL if the tunnel restarted. Quick Tunnel links change when restarted, and the tunnel passphrase is required before account sign-in.</dd>
       <dt>The authenticator code is rejected</dt><dd>Check that the entry matches your account and workspace and that your device time is correct. Wait for the next code if you just used one. Five failed sign-ins can lock the username for five minutes.</dd>
       <dt>My documents are missing</dt><dd>Check your role, engagement and the workspace the URL serves. A fresh demo database opens with a different document list from the original workspace.</dd>
       {% if show_staff %}<dt>The upload or AI task failed</dt><dd>Check the file format, size and upload result. Scanned PDFs may require OCR configuration. If generation fails, ask IT to verify the local Ollama service and configured models.</dd>{% endif %}

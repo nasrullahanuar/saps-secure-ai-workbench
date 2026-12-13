@@ -1,4 +1,14 @@
 [[releases]]
+version = "0.6.10"
+date = 2026-12-13
+title = "Secure temporary classroom tunnels"
+changes = [
+  "Require the configured classroom passphrase before requests reach the app through a Quick Tunnel.",
+  "Mark session cookies secure for both named public hosts and HTTPS Quick Tunnels.",
+  "Document the free temporary classroom URL setup, MFA requirement, and tunnel lifetime limits.",
+]
+
+[[releases]]
 version = "0.6.9"
 date = 2026-12-13
 title = "Expanded audit procedure coverage"

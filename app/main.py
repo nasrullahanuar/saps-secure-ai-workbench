@@ -110,6 +110,7 @@ def create_app(
 ) -> FastAPI:
     settings = get_settings()
     public_host = os.getenv("SAPS_PUBLIC_HOST", "").strip().lower()
+    tunnel_host = os.getenv("SAPS_CLOUDFLARE_TUNNEL_HOST", "").strip().lower()
     active_database_url = database_url or settings.database_url
     backup_root = Path("backups").resolve()
     timeout = session_timeout_seconds or settings.session_timeout_seconds
@@ -129,7 +130,7 @@ def create_app(
         secret_key=secret_key,
         max_age=timeout,
         same_site="strict",
-        https_only=bool(public_host),
+        https_only=bool(public_host or tunnel_host),
     )
     add_web_security(application, public_host=public_host)
     login_guard = LoginGuard()
