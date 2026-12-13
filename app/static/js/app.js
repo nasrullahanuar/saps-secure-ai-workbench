@@ -131,4 +131,25 @@
       });
     });
   }
+
+  document.querySelectorAll("[data-audit-fee-calculator]").forEach((panel) => {
+    const form = panel.querySelector("form");
+    const hoursOutput = panel.querySelector("[data-fee-hours]");
+    const totalOutput = panel.querySelector("[data-fee-total]");
+    if (!form || !hoursOutput || !totalOutput) return;
+    const updateEstimate = () => {
+      const fields = ["planning_hours", "fieldwork_hours", "review_hours", "reporting_hours"];
+      const hours = fields.reduce((sum, name) => sum + (Number(form.elements[name].value) || 0), 0);
+      const rate = Number(form.elements.hourly_rate.value) || 0;
+      const expenses = Number(form.elements.direct_costs.value) || 0;
+      hoursOutput.textContent = hours.toFixed(2);
+      totalOutput.textContent = (Math.round((hours * rate + expenses) * 100) / 100).toFixed(2);
+    };
+    form.addEventListener("input", updateEstimate);
+    updateEstimate();
+  });
+
+  document.querySelectorAll("[data-print-page]").forEach((button) => {
+    button.addEventListener("click", () => window.print());
+  });
 })();

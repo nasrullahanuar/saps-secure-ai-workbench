@@ -9,6 +9,42 @@
       <a class="btn btn-secondary" href="/approvals?department={{ key }}" {% if key == department %}aria-current="page"{% endif %}>{{ name }}</a>
     {% endfor %}
   </nav>
+  <section id="audit-fees" class="card card-body">
+    <h2>Audit fee proposals awaiting review</h2>
+    <p>Check the task scope, estimated effort, approved rate basis and direct costs. Fee approval is separate from approval of the audit report.</p>
+    {% for proposal, fee_draft, client_name, preparer_name in fee_review_items %}
+      <article class="draft-card">
+        <h3>{{ client_name }} · {{ audit_report_types[fee_draft.draft_type].title }}</h3>
+        <p>Task {{ fee_draft.id }} · Version {{ proposal.version }} · Prepared by {{ preparer_name }}</p>
+        {% set fee_report = fee_reports[fee_draft.id] %}
+        <details class="manual-disclosure"><summary>Review task scope and proposed procedures</summary>
+          <p>{{ fee_report.summary }}</p>
+          <ul>{% for procedure in fee_report.procedures %}<li><strong>{{ procedure.area }}:</strong> {{ procedure.objective }} — {{ procedure.technique }}</li>{% endfor %}</ul>
+        </details>
+        <table class="data-table">
+          <tbody>
+            <tr><th scope="row">Planning</th><td>{{ "%.2f"|format(proposal.planning_hours) }} hours</td></tr>
+            <tr><th scope="row">Fieldwork and testing</th><td>{{ "%.2f"|format(proposal.fieldwork_hours) }} hours</td></tr>
+            <tr><th scope="row">Supervision and review</th><td>{{ "%.2f"|format(proposal.review_hours) }} hours</td></tr>
+            <tr><th scope="row">Reporting and completion</th><td>{{ "%.2f"|format(proposal.reporting_hours) }} hours</td></tr>
+            <tr><th scope="row">Firm-authorized blended rate</th><td>RM {{ "%.2f"|format(proposal.hourly_rate) }} / hour</td></tr>
+            <tr><th scope="row">Estimated direct expenses</th><td>RM {{ "%.2f"|format(proposal.direct_costs) }}</td></tr>
+            <tr><th scope="row">Total estimated effort and fee</th><td>{{ "%.2f"|format(proposal.total_hours) }} hours · RM {{ "%.2f"|format(proposal.total_fee) }}</td></tr>
+          </tbody>
+        </table>
+        <form method="post" class="workflow-form" hx-boost="false">
+          <input type="hidden" name="version" value="{{ proposal.version }}">
+          <label class="field"><span>Review comments (required to return)</span><textarea class="input" name="comments" rows="2" maxlength="2000"></textarea></label>
+          <div class="draft-actions">
+            <button class="btn btn-primary" type="submit" formaction="/drafts/{{ fee_draft.id }}/audit-fee/decision?decision=approve">Approve fee proposal</button>
+            <button class="btn btn-secondary" type="submit" formaction="/drafts/{{ fee_draft.id }}/audit-fee/decision?decision=reject">Return for revision</button>
+          </div>
+        </form>
+      </article>
+    {% else %}
+      <p class="empty-state">No audit fee proposals are awaiting review.</p>
+    {% endfor %}
+  </section>
   {% for draft in drafts %}
     {% set version = versions[draft.id][0] %}
     <article class="card draft-card" id="draft-{{ draft.id }}">

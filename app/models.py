@@ -2,7 +2,7 @@
 
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Boolean, Date, DateTime, ForeignKey, JSON, String, Text, UniqueConstraint
+from sqlalchemy import Boolean, Date, DateTime, ForeignKey, JSON, Numeric, String, Text, UniqueConstraint
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 
@@ -132,6 +132,30 @@ class Draft(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
     prepared_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
+
+
+class AuditFeeProposal(Base):
+    __tablename__ = "audit_fee_proposals"
+    __table_args__ = (UniqueConstraint("draft_id"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    draft_id: Mapped[int] = mapped_column(ForeignKey("drafts.id"), nullable=False)
+    prepared_by: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False)
+    version: Mapped[int] = mapped_column(nullable=False, default=1)
+    planning_hours: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    fieldwork_hours: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    review_hours: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    reporting_hours: Mapped[float] = mapped_column(Numeric(8, 2), nullable=False)
+    hourly_rate: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False)
+    direct_costs: Mapped[float] = mapped_column(Numeric(10, 2), nullable=False, default=0)
+    total_hours: Mapped[float] = mapped_column(Numeric(9, 2), nullable=False)
+    total_fee: Mapped[float] = mapped_column(Numeric(12, 2), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False, default="draft")
+    reviewer_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    review_comments: Mapped[str] = mapped_column(Text, nullable=False, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utc_now, onupdate=utc_now)
 

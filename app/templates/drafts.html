@@ -11,6 +11,10 @@
       {% set report_is_draft = draft.status != 'approved' %}
       {% set interactive_procedures = true %}
       {% include 'partials/system_audit_report.html' %}
+      {% if user.role == 'audit_staff' and user.id == draft.prepared_by %}
+        {% set fee_proposal = audit_fee_proposals.get(draft.id) %}
+        {% include 'partials/audit_fee_form.html' %}
+      {% endif %}
     {% elif draft.draft_type == cosec_report_type %}
       {% set cosec_content = draft.content %}
       {% include "partials/cosec_report.html" %}

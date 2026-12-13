@@ -1,0 +1,26 @@
+<section class="audit-fee-panel" aria-labelledby="audit-fee-title" data-audit-fee-calculator>
+  <h3 id="audit-fee-title">Audit hours and client fee estimate</h3>
+  <p>Enter your engagement-based hours and the firm-authorized blended hourly rate. The workbench calculates the estimate with fixed arithmetic; AI does not set the hours or fee. Partner approval is required before export for client submission.</p>
+  {% if fee_proposal %}
+    <p><strong>Status:</strong> {{ fee_proposal.status | title }} &middot; Version {{ fee_proposal.version }}<br><strong>Current estimate:</strong> {{ "%.2f"|format(fee_proposal.total_hours) }} hours &middot; RM {{ "%.2f"|format(fee_proposal.total_fee) }}
+      {% if fee_proposal.status == "rejected" and fee_proposal.review_comments %}<br><strong>Partner comments:</strong> {{ fee_proposal.review_comments }}{% endif %}
+    </p>
+    {% if fee_proposal.status == "approved" %}
+      <a class="btn btn-secondary" href="/drafts/{{ draft.id }}/audit-fee/export" hx-boost="false">Download client fee proposal</a>
+    {% endif %}
+  {% endif %}
+  {% if not fee_proposal or fee_proposal.status != "submitted" %}
+    <form method="post" action="/drafts/{{ draft.id }}/audit-fee/submit" class="audit-fee-form" hx-boost="false">
+      {% for phase, label in [("planning", "Planning"), ("fieldwork", "Fieldwork and testing"), ("review", "Supervision and review"), ("reporting", "Reporting and completion")] %}
+        <label class="field"><span>{{ label }} hours</span><input class="input" type="number" name="{{ phase }}_hours" min="0" max="5000" step="0.25" required value="{{ fee_proposal[phase ~ '_hours'] if fee_proposal else '' }}"></label>
+      {% endfor %}
+      <label class="field"><span>Firm-authorized blended rate (RM/hour)</span><input class="input" type="number" name="hourly_rate" min="0.01" max="100000" step="0.01" required value="{{ fee_proposal.hourly_rate if fee_proposal else '' }}"></label>
+      <label class="field"><span>Estimated direct expenses (RM)</span><input class="input" type="number" name="direct_costs" min="0" max="10000000" step="0.01" value="{{ fee_proposal.direct_costs if fee_proposal else '0.00' }}"></label>
+      <p class="fee-calculation" aria-live="polite">Estimated hours: <strong data-fee-hours>0.00</strong> &middot; Estimated total: <strong>RM <span data-fee-total>0.00</span></strong></p>
+      <button class="btn btn-primary" type="submit">Submit fee estimate for partner approval</button>
+    </form>
+  {% else %}
+    <p class="field-hint">This version is with the partner for independent review. The submitted amount is locked while review is pending.</p>
+  {% endif %}
+  <p class="field-hint">Planning estimate only. It is not a client invoice or engagement acceptance. Confirm scope, applicable taxes, expenses, billing terms and independence requirements with the partner before issuing it.</p>
+</section>

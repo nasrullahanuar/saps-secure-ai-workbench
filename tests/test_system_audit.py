@@ -5,6 +5,7 @@ import json
 import os
 import re
 import secrets
+from decimal import Decimal
 
 import pymupdf
 import pyotp
@@ -13,6 +14,7 @@ from docx import Document
 from openpyxl import Workbook
 
 from app.auth import hash_password
+from app.audit_fees import calculate_audit_fee
 from app.database import initialize_database
 from app.models import Engagement, User
 from test_ingestion_gate import make_client
@@ -105,6 +107,69 @@ def audit_url(client, client_id, extension):
     assert "Analysing the document" in document.text
     assert SOURCE in document.text
     return path + "/audit" + scope
+
+
+def test_audit_fee_estimate_requires_partner_approval_before_client_export(tmp_path):
+    model = RecordingModel()
+    browser, db_url, client_id, _ = make_client(tmp_path, model)
+    result = browser.post(audit_url(browser, client_id, "txt"))
+    draft_match = re.search(r'href="(/drafts)#draft-(\d+)"', result.text)
+    assert draft_match
+    draft_id = int(draft_match[2])
+    draft_url = f"/drafts/{draft_id}"
+    assert "Audit hours and client fee estimate" in browser.get("/drafts").text
+
+    form = {
+        "planning_hours": "5", "fieldwork_hours": "16", "review_hours": "4",
+        "reporting_hours": "3", "hourly_rate": "250", "direct_costs": "300",
+    }
+    assert browser.post(f"{draft_url}/audit-fee/submit", data={**form, "fieldwork_hours": "-1"}).status_code == 422
+    assert browser.post(f"{draft_url}/audit-fee/submit", data=form, follow_redirects=False).status_code == 303
+    assert browser.post(f"{draft_url}/audit-fee/submit", data={**form, "hourly_rate": "1"}).status_code == 409
+    drafts = browser.get("/drafts")
+    assert "28.00 hours" in drafts.text and "RM 7300.00" in drafts.text
+    assert browser.get(f"{draft_url}/audit-fee/export").status_code == 409
+
+    password = secrets.token_urlsafe()
+    totp_secret = pyotp.random_base32()
+    factory = initialize_database(db_url)
+    with factory.begin() as session:
+        reviewer = User(username="demo_fee_partner", password_hash=hash_password(password),
+                        totp_secret=totp_secret, role="partner")
+        session.add(reviewer)
+        session.flush()
+        session.add(Engagement(user_id=reviewer.id, client_id=client_id, service_line="audit"))
+    browser.post("/logout", follow_redirects=False)
+    login = browser.post("/login", data={
+        "username": "demo_fee_partner", "password": password,
+        "totp_code": pyotp.TOTP(totp_secret).now(),
+    }, follow_redirects=False)
+    assert login.status_code == 303
+    approvals = browser.get("/approvals")
+    assert "Audit fee proposals awaiting review" in approvals.text
+    assert "RM 7300.00" in approvals.text
+    assert browser.post(f"{draft_url}/audit-fee/decision?decision=approve", data={"version": 1},
+                        follow_redirects=False).status_code == 303
+    proposal = browser.get(f"{draft_url}/audit-fee/export")
+    assert proposal.status_code == 200
+    assert "Client A (Fictional)" in proposal.text
+    assert "RM 7300.00" in proposal.text
+    assert "before applicable taxes" in proposal.text
+
+
+def test_audit_fee_calculation_uses_decimal_arithmetic_and_validates_inputs():
+    estimate = calculate_audit_fee(
+        planning_hours="5", fieldwork_hours="16", review_hours="4", reporting_hours="3",
+        hourly_rate="250.25", direct_costs="300.10",
+    )
+    assert estimate["total_hours"] == 28
+    assert estimate["professional_fee"] == 7007
+    assert estimate["total_fee"] == Decimal("7307.10")
+    with pytest.raises(ValueError):
+        calculate_audit_fee(
+            planning_hours="0", fieldwork_hours="0", review_hours="0", reporting_hours="0",
+            hourly_rate="250", direct_costs="0",
+        )
 
 
 @pytest.mark.parametrize("extension", ["pdf", "docx", "xlsx", "csv", "txt"])

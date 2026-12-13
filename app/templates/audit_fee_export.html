@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Audit fee proposal - {{ client.name }}</title>
+  <style>
+    body{font:16px/1.55 system-ui,sans-serif;color:#172033;max-width:850px;margin:40px auto;padding:0 24px}
+    h1,h2{line-height:1.2}table{width:100%;border-collapse:collapse;margin:20px 0}th,td{text-align:left;padding:10px;border-bottom:1px solid #ccd3df}td:last-child,th:last-child{text-align:right}.total{font-size:1.2rem;font-weight:700}.note{background:#f1f5f9;padding:16px;border-radius:8px}.toolbar{margin-bottom:24px}@media print{.toolbar{display:none}body{margin:0 auto}}
+  </style>
+</head>
+<body>
+  <div class="toolbar"><button type="button" data-print-page>Print or save as PDF</button></div>
+  <p>SAPS Secure AI Workbench · Audit services</p>
+  <h1>Audit fee proposal</h1>
+  <p><strong>Prepared for:</strong> {{ client.name }}</p>
+  <p><strong>Service:</strong> {{ audit_profile.title }} (preliminary scope based on audit task {{ draft.id }})</p>
+  <p><strong>Proposal version:</strong> {{ proposal.version }} · <strong>Prepared by:</strong> {{ preparer }} · <strong>Partner approval:</strong> {{ reviewer }}</p>
+  <h2>Estimated effort and fees</h2>
+  <table>
+    <thead><tr><th>Phase</th><th>Estimated hours</th></tr></thead>
+    <tbody>
+      <tr><td>Planning</td><td>{{ "%.2f"|format(proposal.planning_hours) }}</td></tr>
+      <tr><td>Fieldwork and testing</td><td>{{ "%.2f"|format(proposal.fieldwork_hours) }}</td></tr>
+      <tr><td>Supervision and review</td><td>{{ "%.2f"|format(proposal.review_hours) }}</td></tr>
+      <tr><td>Reporting and completion</td><td>{{ "%.2f"|format(proposal.reporting_hours) }}</td></tr>
+      <tr><th>Total estimated hours</th><th>{{ "%.2f"|format(proposal.total_hours) }}</th></tr>
+    </tbody>
+  </table>
+  <table>
+    <tbody>
+      <tr><td>Professional fee ({{ "%.2f"|format(proposal.total_hours) }} hours × RM {{ "%.2f"|format(proposal.hourly_rate) }}/hour)</td><td>RM {{ "%.2f"|format(proposal.total_hours * proposal.hourly_rate) }}</td></tr>
+      <tr><td>Estimated direct expenses</td><td>RM {{ "%.2f"|format(proposal.direct_costs) }}</td></tr>
+      <tr class="total"><th>Estimated total, before applicable taxes</th><th>RM {{ "%.2f"|format(proposal.total_fee) }}</th></tr>
+    </tbody>
+  </table>
+  <div class="note"><strong>Basis and limitations.</strong> This is an estimate based on the current preliminary task scope and the hours and firm-authorized blended rate entered by the audit preparer. Actual effort may change if scope, records, findings or timing change. Applicable taxes and final billing terms should be confirmed in the engagement letter. This proposal does not itself accept an engagement, modify the engagement letter, or constitute an audit conclusion.</div>
+</body>
+<script defer src="/static/js/app.js?v={{ app_version }}"></script>
+</html>

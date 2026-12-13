@@ -66,6 +66,12 @@
       <summary>Versioned report transition</summary>
       <p><code>report_workflow.py</code> validates draft content and scoped citations, conditionally updates the current status, and snapshots the submitted report. The independently assigned partner reviews the submitted version. Rejection returns the report to the preparer to revise and submit a new version.</p>
     </details>
+    <details class="manual-disclosure">
+      <summary>Audit effort and fee proposal</summary>
+      <p><code>audit_fees.py</code> calculates a deterministic estimate from four user-entered phase-hour values, the firm's authorized blended RM/hour rate and estimated direct expenses. Decimal arithmetic rounds the professional fee to two places. No model generates the hours or chooses a rate. <code>AuditFeeProposal</code> stores the current version, calculated values and independent partner decision; audit-log events record submissions, decisions, revisions and exports.</p>
+      <p>Only the assigned Audit Staff preparer can submit or revise a proposal for their audit report. A pending version is locked. The partner decision endpoint checks engagement scope, preparer independence and proposal version; rejection comments are required. Fee revisions increment the version and clear prior approval. Revising the linked audit report invalidates any pending or approved fee proposal and requires a refreshed estimate. The export endpoint permits only an independently approved current proposal. The client-facing HTML states the estimate basis and limits and identifies applicable taxes and engagement terms for partner confirmation.</p>
+      <p>The estimate is a user-entered planning calculation, not an AI valuation, invoice, engagement acceptance or audit conclusion. The organization must set its authorized rate, assess independence and approve commercial terms outside this calculation.</p>
+    </details>
   </section>
 
   <section class="card card-body" id="security">

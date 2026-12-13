@@ -1,4 +1,13 @@
 [[releases]]
+version = "0.6.5"
+date = 2026-12-13
+title = "Audit effort and fee proposals"
+changes = [
+  "Let Audit Staff estimate hours by audit phase and calculate fees using the firm-authorized hourly rate and estimated expenses.",
+  "Add versioned, independent partner review and approved client fee proposal export, with user and system guidance.",
+]
+
+[[releases]]
 version = "0.6.4"
 date = 2026-12-12
 title = "Centered sign-in after logout"

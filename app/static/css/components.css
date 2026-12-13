@@ -176,6 +176,11 @@
 .source-card summary > span:nth-child(2) { overflow: hidden; flex: 1; text-overflow: ellipsis; white-space: nowrap; }
 .source-card[open] summary { border-bottom: 1px solid var(--border); }
 .citation-chip { padding: 4px 7px; border: 1px solid #bdd5ee; border-radius: 6px; background: var(--blue-100); color: #315e9a; font-family: var(--font-mono); font-size: 10px; font-weight: 800; }
+.audit-fee-panel { margin-top: var(--space-5); padding: var(--space-5); border: 1px solid var(--border); border-radius: 12px; background: var(--surface-muted); }
+.audit-fee-panel h3 { margin-top: 0; }
+.audit-fee-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; align-items: end; }
+.audit-fee-form .fee-calculation { grid-column: 1 / -1; margin: 0; padding: 12px; border-radius: 8px; background: var(--surface); }
+.audit-fee-form .btn { justify-self: start; }
 .workflow-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; margin-bottom: 20px; }
 .workflow-card, .draft-card, .table-card { margin-bottom: 18px; }
 .workflow-form, .draft-actions { display: flex; align-items: end; flex-wrap: wrap; gap: 14px; margin-top: 16px; }
@@ -193,6 +198,7 @@
 .audit-report td:nth-child(7) { min-width: 20rem; }
 .audit-report dt { font-weight: 700; }
 @media (max-width: 900px) { .workflow-grid { grid-template-columns: 1fr; } }
+@media (max-width: 600px) { .audit-fee-form { grid-template-columns: 1fr; } .audit-fee-form .fee-calculation { grid-column: auto; } }
 .source-content { padding: var(--space-4); }
 .source-content pre, .source-view pre { overflow: auto; margin: 0; color: var(--text); font: 12px/1.7 var(--font-mono); white-space: pre-wrap; overflow-wrap: anywhere; }
 .source-warning { margin: var(--space-3) 0 0; color: var(--warning); font-size: 11px; font-weight: 700; }

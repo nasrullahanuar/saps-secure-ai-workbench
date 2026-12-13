@@ -33,6 +33,7 @@ from app.auth import (
     UNKNOWN_USER_HASH, hash_password, matching_totp_step, revoke_sessions,
     session_generation, verify_credentials, verify_password,
 )
+from app.audit_fees import calculate_audit_fee
 from app.audit_chain import verify_audit_chain
 from app.backup_service import create_encrypted_backup
 from app.config import get_settings
@@ -44,7 +45,7 @@ from app.database import begin_write, initialize_database
 from app.department_reports import accounting_analysis, accounting_checks, compliance_report
 from app.document_extraction import ExtractionError, SUPPORTED_SUFFIXES, extract_text
 from app.models import (
-    Approval, AuditLog, Client, ComplianceTask, CorporateDocumentProfile, DeletionRequest, Document, Draft, DraftCitation, Engagement,
+    Approval, AuditFeeProposal, AuditLog, Client, ComplianceTask, CorporateDocumentProfile, DeletionRequest, Document, Draft, DraftCitation, Engagement,
     IndependenceReview, ReportReviewVersion, ReportVersion, User,
 )
 from app.models import utc_now
@@ -963,6 +964,12 @@ def create_app(
                 .order_by(Approval.id.desc())
             ):
                 approval_details.setdefault(approval.draft_id, (approval, reviewer_name, preparer_name))
+        audit_draft_ids = [draft.id for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES]
+        fee_proposals = {}
+        if audit_draft_ids:
+            fee_proposals = {proposal.draft_id: proposal for proposal in session.scalars(
+                select(AuditFeeProposal).where(AuditFeeProposal.draft_id.in_(audit_draft_ids))
+            )}
         return templates.TemplateResponse(request, "drafts.html", {
             "user": user, "drafts": drafts, "citation_map": citation_map,
             "versions": versions, "reviews": reviews, "status_labels": STATUS_LABELS,
@@ -970,6 +977,7 @@ def create_app(
             "approved_only": approved_only, "approval_status": approval_status, "approval_details": approval_details,
             "audit_reports": {draft.id: AuditReport.model_validate_json(draft.content)
                               for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
+            "audit_fee_proposals": fee_proposals,
             "error": None, "notice": request.query_params.get("notice"),
         }, headers={"Cache-Control": "no-store"})
 
@@ -1008,13 +1016,155 @@ def create_app(
         drafts = session.scalars(query.order_by(Draft.created_at)).all()
         versions, reviews = report_history(session, drafts)
         drafts = [draft for draft in drafts if versions[draft.id]]
+        fee_query = select(AuditFeeProposal, Draft, Client.name, User.username).join(
+            Draft, Draft.id == AuditFeeProposal.draft_id
+        ).join(Client, Client.id == Draft.client_id).join(User, User.id == Draft.prepared_by).join(
+            Engagement, and_(Engagement.client_id == Draft.client_id,
+                             Engagement.service_line == Draft.service_line)
+        ).where(
+            Engagement.user_id == user.id, Engagement.status == "active", client_available(),
+            Draft.service_line == "audit", Draft.prepared_by != user.id,
+            AuditFeeProposal.status == "submitted",
+        ).order_by(AuditFeeProposal.updated_at)
+        if department and department != "audit":
+            fee_query = fee_query.where(AuditFeeProposal.id == -1)
+        fee_review_items = session.execute(fee_query).all()
+        fee_reports = {
+            fee_draft.id: AuditReport.model_validate_json(fee_draft.content)
+            for _, fee_draft, _, _ in fee_review_items
+        }
         return templates.TemplateResponse(request, "approvals.html", {
             "user": user, "drafts": drafts, "versions": versions, "reviews": reviews,
             "status_labels": STATUS_LABELS, "departments": departments, "department": department,
             "cosec_report_type": COSEC_REPORT,
             "audit_reports": {draft.id: AuditReport.model_validate_json(versions[draft.id][0].content)
                               for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
+            "fee_review_items": fee_review_items,
+            "fee_reports": fee_reports,
         }, headers={"Cache-Control": "no-store"})
+
+    @application.post("/drafts/{draft_id}/audit-fee/submit")
+    def submit_audit_fee(
+        draft_id: int, planning_hours: str = Form(...), fieldwork_hours: str = Form(...),
+        review_hours: str = Form(...), reporting_hours: str = Form(...),
+        hourly_rate: str = Form(...), direct_costs: str = Form("0"),
+        session: Session = Depends(db_session), user: User = Depends(require_audit),
+    ):
+        draft = load_report(session, user, draft_id)
+        if draft.prepared_by != user.id:
+            reject_transition(session, user, draft_id, "submit_audit_fee", 403,
+                              "Only the audit preparer can prepare this fee proposal.")
+        if draft.draft_type not in AUDIT_REPORT_TYPES or draft.service_line != "audit":
+            reject_transition(session, user, draft_id, "submit_audit_fee", 409,
+                              "Fee proposals are available for system audit tasks only.")
+        try:
+            estimate = calculate_audit_fee(
+                planning_hours=planning_hours, fieldwork_hours=fieldwork_hours,
+                review_hours=review_hours, reporting_hours=reporting_hours,
+                hourly_rate=hourly_rate, direct_costs=direct_costs,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        proposal = session.scalar(select(AuditFeeProposal).where(AuditFeeProposal.draft_id == draft.id))
+        previous_fee = str(proposal.total_fee) if proposal else None
+        if proposal and proposal.status == "submitted":
+            reject_transition(session, user, draft_id, "submit_audit_fee", 409,
+                              "This fee proposal is awaiting partner review and cannot be changed.")
+        if proposal is None:
+            proposal = AuditFeeProposal(
+                draft_id=draft.id, prepared_by=user.id, version=1,
+                planning_hours=estimate["planning"], fieldwork_hours=estimate["fieldwork"],
+                review_hours=estimate["review"], reporting_hours=estimate["reporting"],
+                hourly_rate=estimate["hourly_rate"], direct_costs=estimate["direct_costs"],
+                total_hours=estimate["total_hours"], total_fee=estimate["total_fee"],
+                status="submitted",
+            )
+            session.add(proposal)
+        else:
+            if proposal.prepared_by != user.id:
+                reject_transition(session, user, draft_id, "submit_audit_fee", 403,
+                                  "Only the original audit preparer can revise this fee proposal.")
+            proposal.version += 1
+            proposal.planning_hours = estimate["planning"]
+            proposal.fieldwork_hours = estimate["fieldwork"]
+            proposal.review_hours = estimate["review"]
+            proposal.reporting_hours = estimate["reporting"]
+            proposal.hourly_rate = estimate["hourly_rate"]
+            proposal.direct_costs = estimate["direct_costs"]
+            proposal.total_hours = estimate["total_hours"]
+            proposal.total_fee = estimate["total_fee"]
+            proposal.status = "submitted"
+            proposal.reviewer_id = None
+            proposal.reviewed_at = None
+            proposal.review_comments = ""
+        audit_event(session, user.id, "audit_fee_submitted", {
+            "draft_id": draft.id, "version": proposal.version,
+            "previous_fee_myr": previous_fee, "total_hours": str(estimate["total_hours"]),
+            "hourly_rate_myr": str(estimate["hourly_rate"]),
+            "direct_costs_myr": str(estimate["direct_costs"]), "total_fee_myr": str(estimate["total_fee"]),
+        })
+        return RedirectResponse(f"/drafts#draft-{draft.id}", status_code=303)
+
+    @application.post("/drafts/{draft_id}/audit-fee/decision")
+    def decide_audit_fee(
+        draft_id: int, request: Request, version: int = Form(..., ge=1),
+        comments: str = Form("", max_length=2000),
+        session: Session = Depends(db_session), user: User = Depends(require_partner),
+    ):
+        action = request.query_params.get("decision", "")
+        if action not in {"approve", "reject"}:
+            raise HTTPException(status_code=422, detail="Choose approve or reject.")
+        draft = load_report(session, user, draft_id)
+        proposal = session.scalar(select(AuditFeeProposal).where(AuditFeeProposal.draft_id == draft.id))
+        if proposal is None or proposal.status != "submitted" or proposal.version != version:
+            reject_transition(session, user, draft_id, "audit_fee_" + action, 409,
+                              "The fee proposal changed. Reload the approval queue.")
+        if proposal.prepared_by == user.id:
+            reject_transition(session, user, draft_id, "audit_fee_" + action, 403,
+                              "An independent partner must review the fee proposal.")
+        safe_comments = scan_text(comments).redacted_text.strip()
+        if action == "reject" and not safe_comments:
+            raise HTTPException(status_code=422, detail="Enter a reason when returning a fee proposal.")
+        proposal.status = "approved" if action == "approve" else "rejected"
+        proposal.reviewer_id = user.id
+        proposal.reviewed_at = utc_now()
+        proposal.review_comments = safe_comments
+        audit_event(session, user.id, "audit_fee_" + proposal.status, {
+            "draft_id": draft.id, "version": proposal.version,
+            "total_hours": str(proposal.total_hours), "total_fee_myr": str(proposal.total_fee),
+            "comments": safe_comments,
+        })
+        return RedirectResponse("/approvals#audit-fees", status_code=303)
+
+    @application.get("/drafts/{draft_id}/audit-fee/export", response_class=HTMLResponse)
+    def export_audit_fee(
+        draft_id: int, request: Request, session: Session = Depends(db_session),
+        user: User = Depends(require_business),
+    ):
+        try:
+            draft = authorized_draft(session, user, draft_id)
+        except AccessDenied:
+            return PlainTextResponse("Access denied", status_code=403)
+        if draft is None or draft.draft_type not in AUDIT_REPORT_TYPES:
+            return PlainTextResponse("Audit fee proposal not found", status_code=404)
+        proposal = session.scalar(select(AuditFeeProposal).where(AuditFeeProposal.draft_id == draft.id))
+        if proposal is None or proposal.status != "approved" or proposal.reviewer_id == proposal.prepared_by:
+            return PlainTextResponse("Only an independently approved fee proposal can be exported.", status_code=409)
+        client = session.get(Client, draft.client_id)
+        preparer = session.get(User, proposal.prepared_by)
+        reviewer = session.get(User, proposal.reviewer_id)
+        audit_event(session, user.id, "audit_fee_exported", {
+            "draft_id": draft.id, "version": proposal.version, "total_fee_myr": str(proposal.total_fee),
+        })
+        return templates.TemplateResponse(request, "audit_fee_export.html", {
+            "proposal": proposal, "draft": draft, "client": client,
+            "preparer": preparer.username if preparer else "Audit staff",
+            "reviewer": reviewer.username if reviewer else "Partner",
+            "audit_profile": AUDIT_REPORT_TYPES[draft.draft_type],
+        }, headers={
+            "Content-Disposition": f'attachment; filename="audit-fee-proposal-{draft.id}-v{proposal.version}.html"',
+            "Cache-Control": "no-store",
+        })
 
     def reject_transition(session: Session, user: User, draft_id: int, action: str,
                           status_code: int, message: str):
@@ -1085,6 +1235,16 @@ def create_app(
         if not transition(session, draft, "draft", content=revised):
             reject_transition(session, user, draft_id, "revise", 409, "The report changed. Reload and try again.")
         audit_event(session, user.id, "draft_revised", {"draft_id": draft_id, "previous_version": previous.number})
+        fee_proposal = session.scalar(select(AuditFeeProposal).where(AuditFeeProposal.draft_id == draft_id))
+        if fee_proposal and fee_proposal.status in {"submitted", "approved"}:
+            fee_proposal.status = "stale"
+            fee_proposal.reviewer_id = None
+            fee_proposal.reviewed_at = None
+            fee_proposal.review_comments = "The audit task report changed. Reassess hours and fees before resubmitting."
+            audit_event(session, user.id, "audit_fee_invalidated", {
+                "draft_id": draft_id, "version": fee_proposal.version,
+                "previous_fee_myr": str(fee_proposal.total_fee), "reason": "audit_scope_revised",
+            })
         return RedirectResponse(f"/drafts#draft-{draft_id}", status_code=303)
 
     @application.post("/drafts/{draft_id}/review")

@@ -21,7 +21,7 @@
   <nav class="manual-nav" aria-label="Audit task contents">
     <a href="#procedure-reference">Embedded procedures</a>
     <a href="#choose-task">Choose a task</a><a href="#plan-procedures">General IT audit</a><a href="#dbms-audit">DBMS audit</a>
-    <a href="#sdlc-audit">SDLC audit</a><a href="#purchases-audit">Purchases</a><a href="#sales-audit">Sales</a><a href="#risk-note">Ledger risk note</a><a href="#audit-review">Review and approval</a><a href="#frameworks">Standards</a>
+    <a href="#sdlc-audit">SDLC audit</a><a href="#purchases-audit">Purchases</a><a href="#sales-audit">Sales</a><a href="#risk-note">Ledger risk note</a><a href="#fee-estimates">Hours and fees</a><a href="#audit-review">Review and approval</a><a href="#frameworks">Standards</a>
   </nav>
 
   <section class="card card-body" id="choose-task">
@@ -251,6 +251,20 @@
       <dt>Malaysian Approved Standards on Auditing</dt><dd>Where the IT work supports a financial statement audit, consider ISA 230 for documentation, ISA 315 for identifying and assessing risk, and ISA 500 for evaluating evidence. Confirm the applicable edition and requirements with the engagement team.</dd>
     </dl>
     <p>Separate the recorded condition, criterion, evidence and effect in each finding. An unsupported claim stays an evidence gap pending clarification. The project README lists the publisher references.</p>
+  </section>
+
+  <section class="card card-body" id="fee-estimates">
+    <h2>Estimate audit hours and prepare a client fee proposal</h2>
+    <p>Open <strong>My Drafts</strong> as Audit Staff and use the fee panel on your System Audit AI task. Estimate planning, fieldwork and testing, supervision and review, and reporting separately. Enter only the blended hourly rate authorized by your firm and any estimated direct expenses.</p>
+    <p>The workbench calculates <strong>estimated hours × authorized hourly rate + estimated direct expenses</strong> in Malaysian ringgit. For example, a fictional estimate of 5 planning + 16 fieldwork + 4 review + 3 reporting hours is 28 hours. At an illustrative RM 250/hour, professional fees are RM 7,000; with RM 300 estimated direct costs, the total is RM 7,300 before applicable taxes. This example is not a recommended rate or a quote for any real client.</p>
+    {{ flow([
+      ("Set the scope and effort", "Use the audit task, expected population, risk, evidence availability and reporting needs to estimate each phase. The auditor enters these values; AI does not predict or set hours."),
+      ("Calculate the estimate", "Enter the firm's authorized blended RM/hour rate and direct expenses. The browser previews the total and the server recomputes it using decimal arithmetic."),
+      ("Submit for independent review", "Submit the estimate from My Drafts. The system saves the version and amount to the audit log. A partner reviews hours, scope, rate authority and expenses."),
+      ("Revise or approve", "A partner may return it with comments. The auditor can revise and resubmit a new version. An approved version becomes available to download as a client-facing proposal."),
+      ("Confirm before issue", "Confirm the engagement scope, applicable taxes, expenses and billing terms with the partner. The proposal is an estimate, not an invoice, engagement acceptance or audit conclusion.")
+    ], "Audit effort and fee proposal flow") }}
+    <p><strong>Controls:</strong> proposals are limited to the preparer's assigned audit engagement, use a separate partner approval from the audit report, lock while under review, and cannot be downloaded until independently approved. Revised versions require fresh partner approval. If you revise the linked audit task report, recalculate the estimate because the previous fee approval becomes stale.</p>
   </section>
 
   <section class="card card-body" id="audit-review">
