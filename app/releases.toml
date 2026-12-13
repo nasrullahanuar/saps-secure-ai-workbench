@@ -1,4 +1,14 @@
 [[releases]]
+version = "0.6.9"
+date = 2026-12-13
+title = "Expanded audit procedure coverage"
+changes = [
+  "Allow System Audit AI to return multiple material risks, actionable test steps and evidence requests when supported by the uploaded paper.",
+  "Increase structured report limits while keeping source-line checks, synthetic-data redaction and auditor review requirements.",
+  "Update audit task guidance to explain evidence gaps, procedure coverage and the limits of AI-generated plans.",
+]
+
+[[releases]]
 version = "0.6.8"
 date = 2026-12-13
 title = "Faster, grounded audit procedures"
