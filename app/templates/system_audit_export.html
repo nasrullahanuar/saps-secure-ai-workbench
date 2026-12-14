@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <title>Preliminary {{ audit_profile.title }} report</title>
+  <title>Reviewed {{ audit_profile.title }} report</title>
   <style>
     body { font: 15px system-ui; margin: 2rem; }
     table { border-collapse: collapse; }
@@ -13,6 +13,7 @@
   </style>
 </head>
 <body>
+  {% set report_is_draft = false %}
   {% include 'partials/system_audit_report.html' %}
 </body>
 </html>

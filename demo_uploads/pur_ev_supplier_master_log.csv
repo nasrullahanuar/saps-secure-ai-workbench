@@ -1,0 +1,4 @@
+record_note,change_id,supplier,field_changed,changed_at,changed_by,approved_by
+SYNTHETIC TRAINING DATA - SUPPLIER MASTER CHANGES OCTOBER 2026,,,,,,
+,SUP-DEMO-11,Fictional Supplier Three,created,2026-10-21,AP-DEMO-1,
+,SUP-DEMO-12,Fictional Supplier One,payment_details,2026-10-26,AP-DEMO-1,FM-DEMO-1

@@ -1,0 +1,84 @@
+{% extends "user_manual.html" %}
+{% from "partials/flow_diagram.html" import flow %}
+{% block manual_heading %}Company Secretarial Staff manual{% endblock %}
+{% block manual_scope %}You search registers and minutes, draft resolution templates and statutory-deadline checklists, and track compliance tasks.{% endblock %}
+{% block start_scope %}As Company Secretarial Staff you can only open clients assigned to you for the Company Secretarial service line (the demo account is assigned Client C &middot; CoSec). Audit and Accounting work is not visible to you.{% endblock %}
+{% block manual_nav %}<a href="#your-work">Your work</a><a href="#documents">Corporate documents</a><a href="#cosec-ai">CoSec AI</a><a href="#calendar">Compliance calendar</a><a href="#approval">Approval status</a><a href="#how-ai-works">How the AI works</a>{% endblock %}
+
+{% block role_sections %}
+<section class="card card-body" id="your-work">
+  <h2>Your company secretarial workflow</h2>
+  {{ flow([
+    ("Upload records", "Upload synthetic registers, minutes and resolutions to your CoSec engagement."),
+    ("Review documents", "In Corporate Documents, check each document's category and extract its explicit dates."),
+    ("Draft", "In CoSec AI, select up to four documents and draft a resolution template or deadline checklist."),
+    ("Track tasks", "Create compliance tasks with due dates, assign them and record completion evidence."),
+    ("Submit", "Submit the report for partner approval and follow it in Approval Status.")
+  ], "Company Secretarial workflow diagram") }}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="CoSec pages">
+    <table class="data-table">
+      <thead><tr><th scope="col">Page</th><th scope="col">Use it to</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">CoSec Engagements</th><td>See your assigned clients and their open tasks.</td></tr>
+        <tr><th scope="row">Corporate Documents</th><td>Browse registers and minutes and extract explicit dates.</td></tr>
+        <tr><th scope="row">CoSec AI</th><td>Draft resolutions and deadline checklists from selected documents.</td></tr>
+        <tr><th scope="row">Compliance Calendar</th><td>Create, assign and complete compliance tasks.</td></tr>
+        <tr><th scope="row">Approval Status / Approved Reports</th><td>Follow reviews and open approved reports.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card card-body" id="documents">
+  <h2>Corporate documents</h2>
+  <p>Open <strong>Corporate Documents</strong> to see each uploaded register, minute or resolution with its detected category. Use <strong>Extract dates</strong> to list dates written in the document. Dates are taken only from the text; confirm them before use. Sample: <code>demo_uploads/cosec_board_minutes.txt</code>.</p>
+</section>
+
+<section class="card card-body" id="cosec-ai">
+  <h2>Draft with CoSec AI</h2>
+  <ol>
+    <li>Choose your engagement and up to four documents from it.</li>
+    <li>Optionally, record a verified source: pick the document, paste its exact excerpt, name the evidence to look for and confirm applicability. The analysis drafts recommended wording, decisions and deadline items from the selected documents.</li>
+    <li>Check each quoted decision, date and source citation. The draft is labelled <strong>not a filed document</strong>.</li>
+    <li>Verify statutory deadlines independently against the Companies Act 2016 requirements that apply to the client before relying on them.</li>
+  </ol>
+</section>
+
+<section class="card card-body" id="calendar">
+  <h2>Compliance calendar</h2>
+  <p>Create a task with a due date, linked to a source document where possible. Only the assigned CoSec staff member can complete it, with a completion date no later than today, a note describing the completion evidence and, optionally, a supporting document from the same engagement. Completed tasks stay in the history.</p>
+</section>
+
+<section class="card card-body" id="approval">
+  <h2>Approval status</h2>
+  <p>Submit a CoSec report from My Drafts. An active partner must be assigned to the CoSec engagement. Follow progress in <strong>Approval Status</strong>; if returned, revise and resubmit. Approved reports appear in <strong>Approved Reports</strong>.</p>
+</section>
+
+<section class="card card-body" id="how-ai-works">
+  <h2>How the AI works for company secretarial work</h2>
+  <p>Ollama runs on the host computer only. The server sends the selected redacted documents, wrapped as untrusted data, to <code>{{ general_model }}</code> and checks the citations before saving a draft. Search uses <code>{{ embedding_model }}</code> on your engagement's own vector store.</p>
+</section>
+{% endblock %}
+
+{% block implementation %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="CoSec system implementation">
+  <table class="data-table">
+    <thead><tr><th scope="col">Your action</th><th scope="col">What the server enforces</th><th scope="col">Where it is stored</th><th scope="col">Audit log event</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Upload a document</th><td>CoSec engagement checked first; ingestion gate redacts or blocks sensitive patterns, including synthetic SSM credential examples; document category recorded.</td><td><code>documents</code>, <code>corporate_document_profiles</code></td><td><code>ingestion_accepted</code>, <code>ingestion_redacted</code>, <code>ingestion_blocked</code></td></tr>
+      <tr><th scope="row">Draft a CoSec report</th><td>All selected documents must come from the same assigned engagement; output citations validated.</td><td><code>drafts</code>, <code>draft_citations</code></td><td><code>draft_created</code></td></tr>
+      <tr><th scope="row">Manage a task</th><td>Engagement checked; only the assigned staff member completes a task; completion needs evidence and a date no later than today.</td><td><code>compliance_tasks</code></td><td><code>compliance_task_created</code>, <code>compliance_task_completed</code></td></tr>
+      <tr><th scope="row">Submit</th><td>Only the preparer; an active partner must be assigned; versioned.</td><td><code>report_versions</code></td><td><code>draft_submitted</code></td></tr>
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block dbms_sdlc %}
+<p><strong>DBMS.</strong> Documents, tasks and reports are stored in the local SQLite database and change only through the application in locked transactions. Each change is written to the hash-chained audit log.</p>
+<p><strong>SDLC.</strong> The Version page lists each tested release. Note the version when you rely on a generated checklist.</p>
+{% endblock %}
+
+{% block troubleshooting_extra %}
+<dt>Submission is refused</dt><dd>A partner must be assigned to the CoSec engagement, and a search answer must first become a CoSec report.</dd>
+{% endblock %}

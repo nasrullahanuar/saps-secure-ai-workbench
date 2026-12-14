@@ -1,0 +1,89 @@
+{% extends "user_manual.html" %}
+{% from "partials/flow_diagram.html" import flow %}
+{% from "manuals/_department.html" import department_chapter, decision_standard_table %}
+{% block manual_heading %}Partner manual{% endblock %}
+{% block manual_scope %}You assign engagements, clear independence, review and approve reports from every department, approve audit fees and authorize client deletion.{% endblock %}
+{% block start_scope %}As a partner you see the engagements assigned to you (the demo partner is assigned every client and service line). You review work prepared by staff; you never approve your own work.{% endblock %}
+{% block manual_nav %}<a href="#your-work">Your work</a><a href="#independence">Engagements and independence</a><a href="#approvals">Approvals</a>{% for focus in department_focuses + it_focuses %}<a href="#dept-{{ focus }}">{{ audit_programs[focus].department }}</a>{% endfor %}<a href="#other-reviews">Accounting and CoSec reviews</a><a href="#fees-deletion">Fees and deletion</a>{% endblock %}
+
+{% block role_sections %}
+<section class="card card-body" id="your-work">
+  <h2>Your responsibilities</h2>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Partner pages">
+    <table class="data-table">
+      <thead><tr><th scope="col">Page</th><th scope="col">Use it to</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Management Dashboard</th><td>See reports waiting for review and engagement status.</td></tr>
+        <tr><th scope="row">Approvals</th><td>Review submitted reports by department (Audit, Accounting, Company Secretarial) and audit fee proposals.</td></tr>
+        <tr><th scope="row">Approved Reports</th><td>Open and export approved versions.</td></tr>
+        <tr><th scope="row">Audit Coverage</th><td>See which HR, Sales, Purchasing, DBMS and SDLC audits exist, their conclusions and open items.</td></tr>
+        <tr><th scope="row">Engagements / Independence</th><td>Assign staff to client service lines and record independence reviews.</td></tr>
+        <tr><th scope="row">Deletion Requests</th><td>Authorize a client deletion for a separate IT administrator to execute.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card card-body" id="independence">
+  <h2>Engagements and independence</h2>
+  <ol>
+    <li>Open <strong>Engagements</strong>, choose the staff user, client and service line, and assign the work.</li>
+    <li>If the client already has an audit engagement and the new one is non-audit (or the reverse), the server blocks the assignment and flags an independence risk.</li>
+    <li>Open <strong>Independence</strong>, document your review of the threat and safeguards, and record the decision. Only then can the assignment proceed.</li>
+  </ol>
+  <p>Access to the platform does not permit sharing client information across engagements.</p>
+</section>
+
+<section class="card card-body" id="approvals">
+  <h2>Approve or reject a report</h2>
+  {{ flow([
+    ("Open the submitted version", "In Approvals, filter by department and choose a submitted report from an assigned engagement."),
+    ("Start review", "Choose Start review. The report moves to Under review for that exact version."),
+    ("Examine the evidence", "Open each citation and linked evidence document. For audit reports, apply the department review steps below."),
+    ("Record the decision", "Tick the independent review confirmation, write at least a sentence of rationale, then approve or reject with comments."),
+    ("Release", "Only approved versions can be exported.")
+  ], "Partner review workflow diagram") }}
+  <p>The decision standard you are confirming for audit reports:</p>
+  {{ decision_standard_table() }}
+</section>
+
+{% for focus in department_focuses + it_focuses %}
+  {{ department_chapter(audit_programs[focus], "review") }}
+{% endfor %}
+
+<section class="card card-body" id="other-reviews">
+  <h2>Accounting and Company Secretarial reviews</h2>
+  <p><strong>Accounting.</strong> Check the extracted supplier, date, amount and tax against the cited invoice, that the proposed journal balances and its classification fits the applicable MFRS or MPERS framework. The journal is a proposal only; nothing is posted.</p>
+  <p><strong>Company Secretarial.</strong> Check the quoted resolution or decision against the minutes, the source dates and the statutory-deadline checklist. Confirm deadlines independently before approval.</p>
+</section>
+
+<section class="card card-body" id="fees-deletion">
+  <h2>Audit fees and client deletion</h2>
+  <p><strong>Fee proposals.</strong> In Approvals, check the phase hours, the firm-authorized rate and direct costs against the audit scope. Approve or return with comments. A revised audit report makes an approved fee stale.</p>
+  <p><strong>Deletion.</strong> In Deletion Requests, authorize the deletion of a client workspace. A separate IT administrator executes it; the deletion certificate is written to the audit log.</p>
+</section>
+{% endblock %}
+
+{% block implementation %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="Partner system implementation">
+  <table class="data-table">
+    <thead><tr><th scope="col">Your action</th><th scope="col">What the server enforces</th><th scope="col">Where it is stored</th><th scope="col">Audit log event</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Assign engagement</th><td>Audit plus non-audit for the same client is blocked until an independence review is recorded.</td><td><code>engagements</code>, <code>independence_reviews</code></td><td><code>engagement_assigned</code>, <code>independence_assignment_blocked</code>, <code>independence_review_recorded</code></td></tr>
+      <tr><th scope="row">Review a report</th><td>You must be assigned to the engagement, must not be the preparer, and the preparer's role must match the service line. The version you review must be the submitted one.</td><td><code>approvals</code>, <code>report_review_versions</code></td><td><code>draft_under_review</code></td></tr>
+      <tr><th scope="row">Approve or reject an audit report</th><td>Department decision standard rechecked for the submitted version; evidence must belong to the engagement; independent review confirmation and rationale required; rejection needs comments.</td><td><code>approvals</code>, <code>drafts</code> status</td><td><code>draft_approved</code>, <code>draft_rejected</code></td></tr>
+      <tr><th scope="row">Decide a fee proposal</th><td>Independent of the preparer; version must match; comments required to return.</td><td><code>audit_fee_proposals</code></td><td><code>audit_fee_approved</code>, <code>audit_fee_rejected</code></td></tr>
+      <tr><th scope="row">Authorize deletion</th><td>Client must be in your engagements; execution needs a different IT administrator.</td><td><code>deletion_requests</code></td><td><code>client_deletion_authorized</code></td></tr>
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block dbms_sdlc %}
+<p><strong>DBMS.</strong> Your approvals are rows in the local SQLite database linked to the exact report version you reviewed, so a later edit cannot change what you approved. Every decision is appended to the hash-chained audit log; the IT administrator can verify the chain and detect tampering. Encrypted backups protect recoverability.</p>
+<p><strong>SDLC.</strong> The workbench follows a controlled release cycle: requirements, build, automated tests, release record and deployment. The Version page lists each release and what changed. When you approve work, the version number identifies which controls were in force.</p>
+{% endblock %}
+
+{% block troubleshooting_extra %}
+<dt>Approve is refused</dt><dd>The version may have changed, the decision standard may not be met for a procedure, or the rationale is too short. Reject with comments so the preparer can complete the work.</dd>
+{% endblock %}

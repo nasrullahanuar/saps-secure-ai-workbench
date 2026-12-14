@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block document_title %}Audit Coverage | SAPS Secure AI Workbench{% endblock %}
+{% block body_class %}manual-page{% endblock %}
+{% block topbar_title %}Audit / Department coverage{% endblock %}
+{% block content %}
+{% set conclusion_labels = {'no_exception': 'No exception', 'exception': 'Exception', 'insufficient_evidence': 'Insufficient evidence', '': 'Not concluded'} %}
+<div class="manual">
+  <header class="page-heading"><div>
+    <h1>Audit Coverage</h1>
+    <p>What each department audit covers, which client roles are tested, the evidence required and what has been audited so far in {% if user.role == 'partner' %}your assigned Audit engagements{% else %}your audit reports and approved reports{% endif %}.</p>
+  </div></header>
+
+  <nav class="manual-nav" aria-label="Department programmes">
+    {% for focus in department_focuses + it_focuses %}<a href="#{{ focus }}">{{ audit_programs[focus].department }}</a>{% endfor %}
+    <a href="#decision-standard">Decision standard</a>
+  </nav>
+
+  <section class="card card-body" id="decision-standard">
+    <h2>Decision standard applied by the server</h2>
+    <p>These rules are checked when an auditor saves an evaluation, again at submission, and again before a partner approves or rejects. A blocked decision is recorded in the audit log.</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Decision standard">
+      <table class="data-table">
+        <thead><tr><th scope="col">Conclusion</th><th scope="col">Required before it can be recorded</th></tr></thead>
+        <tbody>{% for key, label, rule in decision_rules %}<tr><th scope="row">{{ label }}</th><td>{{ rule }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    <p>Every procedure also needs a criterion source accepted for its department, an exact reference, population, period, selection basis, work performed and rationale. The partner must confirm an independent review of criteria and evidence and record a rationale.</p>
+  </section>
+
+  {% for focus in department_focuses + it_focuses %}
+  {% set program = audit_programs[focus] %}
+  <section class="card card-body" id="{{ focus }}">
+    <h2>{{ program.department }}</h2>
+    <p>{{ program.objective }}</p>
+
+    <h3>What has been audited</h3>
+    {% if coverage[focus] %}
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{ program.department }} audit reports">
+      <table class="data-table">
+        <thead><tr><th scope="col">Report</th><th scope="col">Status</th><th scope="col">Areas tested</th><th scope="col">Conclusions</th><th scope="col">Core evidence obtained</th><th scope="col">Open items</th></tr></thead>
+        <tbody>
+          {% for row in coverage[focus] %}
+          <tr>
+            <th scope="row"><a href="/drafts#draft-{{ row.draft.id }}">Report {{ row.draft.id }}</a><br>{{ row.client }}</th>
+            <td>{{ status_labels.get(row.draft.status, row.draft.status) }}</td>
+            <td>{{ row.areas | join('; ') }}</td>
+            <td>{% for key, count in row.tallies.items() if count %}{{ conclusion_labels[key] }}: {{ count }}{% if not loop.last %}<br>{% endif %}{% endfor %}</td>
+            <td>{{ row.core_obtained }} of {{ row.core_total }}</td>
+            <td>{% if row.gaps %}{{ row.gaps }} item(s) to complete{% else %}Complete{% endif %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+    <p>No {{ program.department }} audit report yet. {% if user.role == 'audit_staff' %}Upload the evidence pack below, open the working paper and generate procedures with this focus.{% endif %}</p>
+    {% endif %}
+
+    <h3>Client roles audited and what is tested</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{ program.department }} roles audited">
+      <table class="data-table">
+        <thead><tr><th scope="col">Role at the client</th><th scope="col">What the auditor tests</th></tr></thead>
+        <tbody>{% for item in program.roles_audited %}<tr><th scope="row">{{ item.role }}</th><td>{{ item.tested }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    <p><strong>Segregation-of-duties conflicts to look for:</strong></p>
+    <ul>{% for conflict in program.segregation_conflicts %}<li>{{ conflict }}</li>{% endfor %}</ul>
+
+    <h3>Assertions and control objectives</h3>
+    <ul>{% for assertion in program.assertions %}<li>{{ assertion }}</li>{% endfor %}</ul>
+
+    <h3>Evidence required</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{ program.department }} evidence">
+      <table class="data-table">
+        <thead><tr><th scope="col">Evidence</th><th scope="col">Type</th><th scope="col">Why the auditor needs it</th></tr></thead>
+        <tbody>
+          {% for item in program.core_evidence %}<tr><th scope="row">{{ item.label }}</th><td>Core</td><td>{{ item.purpose }}</td></tr>{% endfor %}
+          {% for item in program.supplementary_evidence %}<tr><th scope="row">{{ item.label }}</th><td>Supplementary</td><td>{{ item.purpose }}</td></tr>{% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <h3>Standards and criteria</h3>
+    <p><strong>Accepted criterion sources:</strong> {{ program.accepted_criteria | join('; ') }}.</p>
+    <ul>{% for reference in program.standard_references %}<li>{{ reference }}</li>{% endfor %}</ul>
+    <p>References are given at topic level for training. Confirm the edition and applicability for the engagement before relying on one.</p>
+
+    {% if user.role == 'audit_staff' %}
+    <h3>Synthetic evidence pack</h3>
+    <p>Download, then upload each file to your assigned Audit engagement and link the relevant files when you record your evaluation.</p>
+    <ul>{% for filename in program.evidence_pack %}<li><a href="/profile/manual/audit/samples/{{ filename }}">{{ filename }}</a></li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  {% endfor %}
+</div>
+{% endblock %}

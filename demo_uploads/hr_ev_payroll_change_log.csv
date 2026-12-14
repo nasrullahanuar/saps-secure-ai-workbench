@@ -1,0 +1,6 @@
+record_note,change_id,employee_id,field_changed,old_value,new_value,prepared_by,approved_by,changed_at
+SYNTHETIC TRAINING DATA - PAYROLL MASTER CHANGES SEPTEMBER 2026,,,,,,,,
+,PAY-DEMO-51,EMP-DEMO-21,monthly_salary_myr,0,4200,EMP-DEMO-12,EMP-DEMO-22,2026-09-03
+,PAY-DEMO-52,EMP-DEMO-15,monthly_salary_myr,5100,5400,EMP-DEMO-12,EMP-DEMO-22,2026-09-12
+,PAY-DEMO-53,EMP-DEMO-12,monthly_allowance_myr,300,650,EMP-DEMO-12,EMP-DEMO-12,2026-09-18
+,PAY-DEMO-54,EMP-DEMO-07,status,active,terminated,EMP-DEMO-12,EMP-DEMO-22,2026-09-30

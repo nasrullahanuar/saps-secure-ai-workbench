@@ -1,197 +1,56 @@
+{#- Shared layout for the role manuals in templates/manuals/. Each role has its own manual. -#}
 {% extends "base.html" %}
 {% from "partials/flow_diagram.html" import flow %}
 {% block document_title %}User Manual | SAPS Secure AI Workbench{% endblock %}
 {% block body_class %}manual-page{% endblock %}
 {% block topbar_title %}Profile / User Manual{% endblock %}
 {% block content %}
-{% set show_admin = user.role == "it_admin" %}
-{% set show_audit = user.role in audit_guide_roles %}
-{% set show_accounting = show_admin or user.role == "accounting_staff" %}
-{% set show_cosec = show_admin or user.role == "cosec_staff" %}
-{% set show_staff = show_audit or show_accounting or show_cosec %}
-{% set show_review = show_admin or user.role == "partner" %}
-<div class="manual">
+<div class="manual" data-manual-role="{{ user.role }}">
   <header class="page-heading"><div>
     <h1>User Manual</h1>
-    <p>{% if show_admin %}Complete reference for all workbench roles.{% else %}Instructions for {{ role_titles[user.role] }}.{% endif %}</p>
-  </div>{% if show_audit %}<a class="btn btn-secondary" href="/profile/manual/audit">Audit Task Guide</a>{% endif %}</header>
+    <p><strong>{% block manual_heading %}{{ role_titles[user.role] }} manual{% endblock %}</strong> &middot; {% block manual_scope %}{% endblock %}</p>
+  </div>{% block header_actions %}{% endblock %}</header>
 
   <nav class="manual-nav" aria-label="Manual contents">
-    {% if show_staff %}<a href="#overview">Workflow diagram</a>{% endif %}<a href="#start">Get started</a>
-    {% if show_staff %}<a href="#staff">{% if show_admin %}Staff workflows{% else %}Your workflow{% endif %}</a><a href="#how-ai-works">How the AI works</a>{% endif %}
-    {% if show_review %}<a href="#review">Partner review</a>{% endif %}
-    <a href="#app-help">Ask app help</a>{% if show_admin %}<a href="#admin">IT administration</a>{% endif %}<a href="#troubleshoot">Troubleshooting</a>
+    <a href="#start">Get started</a>{% block manual_nav %}{% endblock %}<a href="#implementation">System implementation</a><a href="#dbms-sdlc">DBMS and SDLC</a><a href="#app-help">Ask app help</a><a href="#troubleshoot">Troubleshooting</a>
   </nav>
-
-  {% if show_staff %}
-  <section class="card card-body" id="overview">
-    <h2>How a report moves through the workbench</h2>
-    <p>Choose a box to see who performs that step and what they check.</p>
-    {{ flow([
-      ("Sign in", "Enter your assigned credentials and use your authenticator when prompted."),
-      ("Upload a source", "Staff select their client and service line, then upload a synthetic working paper. Check the extracted and redacted text."),
-      ("Prepare a draft", "Staff use their department’s workflow or Search / Chat. Compare each claim with the cited source."),
-      ("Submit for review", "Staff submit from My Drafts. The workbench records the content and citations for this version."),
-      ("Partner decides", "The assigned partner reviews the submitted version against the evidence and records an approval or rejection.")
-    ], "Report workflow diagram") }}
-    <div class="flow-outcomes">
-      <details class="manual-disclosure"><summary>Approved → View or export</summary><p>Authorized users can open the approved version in the report register or download the available export.</p></details>
-      <details class="manual-disclosure"><summary>Rejected → Revise → Resubmit</summary><p>The preparer addresses the comments in My Drafts. Resubmission creates a new version for review.</p></details>
-    </div>
-  </section>
-  {% endif %}
 
   <section class="card card-body" id="start">
     <h2>Get started</h2>
     <ol>
-      <li><strong>Open the workbench.</strong> On the host PC, open <code>127.0.0.1:8000</code> in your browser. On a classroom PC, use the active HTTPS link supplied by the host. For a temporary Quick Tunnel, enter its passphrase before signing in.</li>
-      <li><strong>Sign in.</strong> Enter your assigned username and password. If prompted, enter the current six-digit code from your authenticator. For first-time enrollment, add the private setup key for your account as a time-based entry.</li>
-      <li><strong>Check your role and engagement.</strong> Your role appears next to your profile. A client and service line together define an engagement. The dashboard and available actions depend on your role and active assignments.</li>
+      <li><strong>Open the workbench.</strong> On the host PC, open <code>127.0.0.1:8000</code>. On another computer, use the HTTPS link supplied by the host. For a temporary classroom tunnel, enter the tunnel passphrase first (user name <code>lecturer</code>).</li>
+      <li><strong>Sign in.</strong> Enter your username and password, then the current six-digit code from your authenticator app. To enroll, add your private setup key as a time-based entry.</li>
+      <li><strong>Check your role.</strong> Your role badge appears beside your profile. {% block start_scope %}{% endblock %}</li>
     </ol>
-    <p>Use fictional records throughout the lab. Keep authenticator keys private and sign out before switching accounts on a shared computer.</p>
+    <p>The workspace holds fictional records only. Keep your password and authenticator key private and sign out before someone else uses the computer. Sessions end after a period of inactivity.</p>
+  </section>
+
+  {% block role_sections %}{% endblock %}
+
+  <section class="card card-body" id="implementation">
+    <h2>System implementation for your role</h2>
+    <p>This section explains how the server implements and enforces your part of the workflow. The browser only displays choices; every rule below is checked again on the server.</p>
+    {% block implementation %}{% endblock %}
+  </section>
+
+  <section class="card card-body" id="dbms-sdlc">
+    <h2>How the workbench applies DBMS and SDLC controls</h2>
+    {% block dbms_sdlc %}{% endblock %}
   </section>
 
   <section class="card card-body" id="app-help">
-    <h2>Ask the workbench app-help assistant</h2>
-    <p>Select <strong>Ask app help</strong> at the bottom of a signed-in page. Ask about navigation, workflows, approvals or how to use a feature. Ask a follow-up in the same chat, and use the manual links under an answer to read more.</p>
-    {{ flow([
-      ("Ask about the app", "Type a short how-to question. The assistant receives the rendered User Manual for your role; Audit Staff also receive the Audit Task Guide, and IT administrators receive System Documentation."),
-      ("Find manual guidance", "The workbench selects relevant passages from those manuals and asks the configured local Ollama model to answer from those passages."),
-      ("Check the linked source", "Open the manual link shown with the answer. If the manuals do not cover your question, the assistant should say it does not know.")
-    ], "App-help assistant flow") }}
-    <p>The assistant cannot search client documents, engagement records or credentials. Keep client information, personal identifiers, passwords and authenticator keys out of your question. Chat messages are not saved as audit evidence.</p>
+    <h2>Ask the app-help assistant</h2>
+    <p>Select <strong>Ask app help</strong> at the bottom of a signed-in page and ask how to use a feature. The assistant answers only from the manuals your role can open and links the source. It cannot search client documents, engagement records or credentials. Keep client details, personal identifiers and passwords out of your question.</p>
   </section>
-
-  {% if show_staff %}
-  <section class="card card-body" id="staff">
-    <h2>{% if show_admin %}Staff workflows{% else %}{{ role_titles[user.role] }} workflow{% endif %}</h2>
-    <h3>Upload and search working papers</h3>
-    <ol>
-      <li>Open <strong>Upload</strong> and select the intended engagement. Upload a synthetic PDF, DOCX, XLSX, CSV, TXT, or Markdown file up to 1 MiB.</li>
-      <li>Check the upload result and open the document from your document list. The workbench extracts text and redacts detected patterns. Review the stored text for coverage before relying on it.</li>
-      <li>In <strong>Search / Chat</strong>, choose the same engagement and ask a focused question. Open the cited excerpts and check that they support each claim.</li>
-    </ol>
-    {% if show_audit %}
-    <details class="manual-disclosure" {% if not show_admin %}open{% endif %}>
-      <summary>Audit Staff</summary>
-      <p>In <strong>System Audit AI</strong>, open one audit document and generate preliminary audit procedures. Use <strong>Audit exception risk note</strong> on the same page to review ledger indicators across an engagement. <a href="/profile/manual/audit">Explore both audit tasks and sample outcomes</a>.</p>
-      <p>Use the task selector to find the right workflow, download its sample and see what to test. Choose <a href="/profile/manual/audit#dbms-audit">DBMS</a> for database controls, <a href="/profile/manual/audit#sdlc-audit">SDLC</a> for development and releases, or the <a href="/profile/manual/audit#risk-note">ledger risk note</a> for transaction flags. See the <a href="/profile/manual/audit#frameworks">ITAF, COBIT and auditing references</a> before documenting your criteria.</p>
-      <p>For an audit task estimate, open its card in <strong>My Drafts</strong> and use <a href="/profile/manual/audit#fee-estimates">Hours and fees</a>. Enter phase hours and a firm-authorized rate. A partner must approve the fee version before it can be downloaded for client submission.</p>
-      <p>Set a due date on an open audit task in <strong>My Drafts</strong>. A colored dot marks overdue, due-today, and next-seven-day tasks on the task card, dashboard and My Drafts navigation. Approved tasks stop generating reminders. <a href="/profile/manual/audit#due-reminders">See the reminder guide</a>.</p>
-    </details>
-    {% endif %}
-    {% if show_accounting %}
-    <details class="manual-disclosure" {% if not show_admin %}open{% endif %}>
-      <summary>Accounting Staff</summary>
-      <p>In <strong>Accounting AI</strong>, select an engagement and generate an invoice and receipt analysis. Verify the supplier, invoice reference, currency, tax and total against the source. Journal entries are proposals for review. Use <strong>Run structured checks</strong> to compare eligible invoice and ledger CSVs by supplier, invoice number and currency, then investigate mismatches or duplicates.</p>
-    </details>
-    {% endif %}
-    {% if show_cosec %}
-    <details class="manual-disclosure" {% if not show_admin %}open{% endif %}>
-      <summary>Company Secretarial Staff</summary>
-      <p>In <strong>CoSec AI</strong>, select up to four documents from the same engagement. Check decisions, source dates, proposed wording and evidence gaps. In <strong>Corporate Documents</strong>, use <strong>Extract dates</strong> for explicit source dates. Use <strong>Compliance Calendar</strong> to assign tasks and record completion evidence. Verify statutory deadlines independently.</p>
-    </details>
-    {% endif %}
-    <h3>Submit or revise a report</h3>
-    <p>Open <strong>My Drafts</strong>, verify the report and its citations, then submit it. Submission records a version of the content and citations for the assigned partner. If rejected, open the review comments, revise the report and resubmit a new version. Approved reports can be viewed or exported within your assigned scope.</p>
-    {% if show_accounting %}
-    <h3>Malaysian accounting context</h3>
-    <p>For accounting exercises, establish the entity’s applicable MASB framework (MFRS or MPERS) and reporting period before evaluating a proposed journal. Check recognition, measurement and classification against the applicable requirements and source records. The app produces unposted proposals for review.</p>
-    {% endif %}
-  </section>
-
-  <section class="card card-body" id="how-ai-works">
-    <h2>How the AI works</h2>
-    <p>Ollama runs models on the workbench host. The workbench decides what evidence to send. Depending on the task, it sends the selected document or retrieves excerpts from the assigned engagement. The model drafts text or structured suggestions from that input. The preparer and reviewer check whether the citations actually support the result.</p>
-    <p><strong>Models configured for this workspace</strong> &middot; General <code>{{ general_model }}</code> &middot; Embeddings <code>{{ embedding_model }}</code>{% if show_audit %} &middot; System Audit <code>{{ audit_model }}</code>{% endif %}. These are the current settings. Record the model tag and app version with your working papers if you need to identify a particular run later.</p>
-
-    {{ flow([
-      ("Choose the task", "Select the engagement and either ask a question or choose a workflow and its source documents."),
-      ("Prepare authorized evidence", "The workbench checks your assignment, reads redacted text and selects the relevant excerpts or numbered lines for that task."),
-      ("Draft or calculate", "Ollama drafts where the task calls for model output. Fixed checks use application rules to calculate flags, balances or matches."),
-      ("Check claims against source", "Open each citation, compare the claim with the underlying record and record missing or contradictory evidence."),
-      ("Submit for independent review", "Record the procedure performed and the evidence obtained. Submit the draft and citations for partner review.")
-    ], "AI workflow and human review diagram") }}
-
-    <h3>What each task does</h3>
-    <div class="table-wrap" tabindex="0" role="region" aria-label="AI tasks and evidence checks">
-      <table class="data-table">
-        <thead><tr><th scope="col">Task</th><th scope="col">What the workbench and Ollama do</th><th scope="col">What you verify</th></tr></thead>
-        <tbody>
-          <tr><th scope="row">Search / Chat</th><td>The embedding model helps find up to five relevant excerpts within the assigned engagement. The general model drafts a cited answer from the retrieved excerpts.</td><td>Open the cited text and check coverage. If retrieval missed a relevant paper, open it directly or refine the question.</td></tr>
-          {% if show_audit %}
-          <tr><th scope="row">System Audit AI</th><td>The audit model reads numbered lines from one redacted working paper and can propose several material risks, test steps and evidence requests when the source supports them. The workbench checks the report structure and resolves each cited line to the source.</td><td>Separate the recorded observation from the potential risk. Verify each cited line, assess whether the plan covers the engagement, and perform and document the procedures before reaching a conclusion. An AI plan does not establish that evidence is sufficient.</td></tr>
-          <tr><th scope="row">Audit exception risk note</th><td>The workbench calculates weekend, round-amount and possible duplicate flags from recognized ledger CSVs. Ollama drafts separate notes from retrieved evidence. Where rules produce flags, the draft labels the calculated checks and model notes separately.</td><td>Trace each flag to its ledger row, check what the rule covers and determine whether supporting records explain it.</td></tr>
-          {% endif %}
-          {% if show_accounting %}<tr><th scope="row">Accounting AI and structured checks</th><td>Ollama extracts details and proposes journals from cited excerpts. The workbench checks debit and credit amounts. The separate structured check matches eligible invoice and ledger rows using fixed rules.</td><td>Reconcile the source totals, verify the account classification and assess recognition and measurement under the applicable MFRS or MPERS framework. Proposals stay unposted.</td></tr>{% endif %}
-          {% if show_cosec %}<tr><th scope="row">CoSec AI and Compliance Calendar</th><td>Ollama drafts from the selected corporate documents. The calendar tracks recorded dates, assignments and completion. Dates for source-based tasks come from the document text.</td><td>Confirm the quoted decision, source date and supporting record. Independently verify statutory applicability and deadlines before entry.</td></tr>{% endif %}
-        </tbody>
-      </table>
-    </div>
-
-    {% if show_audit %}
-    <h3>Worked example: HR leaver access review</h3>
-    <p>Use <strong>System Audit AI</strong> in an assigned Audit engagement. A fictional HR register says <code>EMP-DEMO-07</code> left on 15 September. The same working paper records their system account as enabled on 30 September and shows no approved exception.</p>
-    {{ flow([
-      ("Run the task", "Upload the synthetic working paper, open it, and choose Generate Audit Procedures. Compare the cited line with the redacted source."),
-      ("Read the AI proposal", "Example proposed risk: a departed user may retain access. Example procedure: match the HR exit record to account status, deactivation history and any approved exception."),
-      ("Perform the evidence check", "Obtain the leaver population for the period, the account export or change log, and the offboarding policy. Record the sample rationale and compare actual disable dates with the policy deadline."),
-      ("Record your conclusion", "If evidence confirms late removal, record the exception and the supporting records. If adequate evidence is missing, document the gap and request follow-up."),
-      ("Submit the reviewed draft", "Record the preparer, date, evidence and conclusion. Submit the report for independent review in Approvals.")
-    ], "HR leaver access audit example") }}
-
-    <h3>Worked examples: purchases and sales</h3>
-    <p>Use the <a href="/profile/manual/audit#purchases-audit">purchases walkthrough</a> to investigate an invoice without receiving evidence and goods received before period-end. Use the <a href="/profile/manual/audit#sales-audit">sales walkthrough</a> to investigate posting before dispatch and a shipment missing from the sales extract. Each guide includes a downloadable sample, what Ollama may cite, what to obtain next, and how to decide what the evidence supports.</p>
-    <h3>Malaysian auditing standards in the review</h3>
-    <ul>
-      <li><strong>ISA 315 (Revised 2019), risk identification and assessment.</strong> In a financial statement audit, consider how the access weakness could affect financial reporting and assess the relevant risk in the context of the entity and its controls.</li>
-      <li><strong>ISA 500, audit evidence.</strong> Evaluate the relevance and reliability of the source records and whether the evidence obtained is sufficient and appropriate. A model citation locates an excerpt for that evaluation.</li>
-      <li><strong>ISA 230, audit documentation.</strong> Record the procedure actually performed, timing, sample, results, evidence references and conclusion. Keep the preparer and reviewer details with the version under review.</li>
-    </ul>
-    <p>This is a training example using concepts from the Malaysian Approved Standards on Auditing. The audit team determines which requirements apply to its engagement and remains responsible for the evidence and conclusion. <a href="/profile/manual/audit#plan-procedures">Open the Audit Task Guide</a>.</p>
-    {% endif %}
-  </section>
-  {% endif %}
-
-  {% if show_review %}
-  <section class="card card-body" id="review">
-    <h2>Partner review</h2>
-    {{ flow([
-      ("Open the submitted version", "Choose a report in Approvals from one of your assigned engagements."),
-      ("Examine evidence", "Check whether the source excerpts support the claims and whether material gaps are recorded."),
-      ("Record your decision", "Approve the reviewed version or return it with comments. Use Approved Reports to find the approved version.")
-    ], "Partner review workflow diagram") }}
-    <ol>
-      <li>Open <strong>Approvals</strong> and select a submitted report from an assigned engagement. Choose <strong>Start review</strong>.</li>
-      <li>Check scope, version and cited evidence. Confirm that the evidence supports each observation and that uncertainty and missing evidence are recorded.</li>
-      <li>Approve the version or reject it with comments that guide the preparer’s revision. Use <strong>Approved Reports</strong> to view or export the approved version.</li>
-    </ol>
-    <p><strong>Engagements</strong> and <strong>Independence</strong> support assignment and independence decisions. Use <strong>Deletion Requests</strong> to record an authorization for a separate IT administrator to execute.</p>
-  </section>
-  {% endif %}
-
-  {% if show_admin %}
-  <section class="card card-body" id="admin">
-    <h2>IT administration</h2>
-    {% if user.role == 'it_admin' %}<p><a href="/admin/system-documentation">Open System Documentation</a></p>{% endif %}
-    <dl>
-      <dt>User Management</dt><dd>Register or recover accounts, assign roles, and manage account status. Use the re-authentication prompt for protected actions and share generated setup details privately.</dd>
-      <dt>System Health and System Logs</dt><dd>Check Ollama availability and model tags, then inspect operational events and audit-chain status.</dd>
-      <dt>Backup &amp; Recovery</dt><dd>Create a local encrypted backup and store the key separately. Stop the workbench before command-line restoration and verify the audit chain afterward.</dd>
-      <dt>Secure Deletion</dt><dd>Check the recorded partner authorization and client scope before confirming deletion. Prior backups follow their own retention procedures.</dd>
-    </dl>
-  </section>
-  {% endif %}
 
   <section class="card card-body" id="troubleshoot">
     <h2>Troubleshooting</h2>
     <dl>
-      <dt>Switch between light and dark mode</dt><dd>Use the theme button beside your profile. The workbench keeps your selection as you navigate and remembers it in that browser when local storage is available.</dd>
-      <dt>Return to sign-in</dt><dd>Choose Log out in the top bar. The sign-in form opens centered in the browser, ready for the next user.</dd>
-      <dt>The classroom link won’t load</dt><dd>Check that the host PC is awake and online and that the workbench and tunnel are running. Ask for the current HTTPS URL if the tunnel restarted. Quick Tunnel links change when restarted, and the tunnel passphrase is required before account sign-in.</dd>
-      <dt>The authenticator code is rejected</dt><dd>Check that the entry matches your account and workspace and that your device time is correct. Wait for the next code if you just used one. Five failed sign-ins can lock the username for five minutes.</dd>
-      <dt>My documents are missing</dt><dd>Check your role, engagement and the workspace the URL serves. A fresh demo database opens with a different document list from the original workspace.</dd>
-      {% if show_staff %}<dt>The upload or AI task failed</dt><dd>Check the file format, size and upload result. Scanned PDFs may require OCR configuration. If generation fails, ask IT to verify the local Ollama service and configured models.</dd>{% endif %}
+      <dt>The classroom link won’t load</dt><dd>The host PC, the workbench and the tunnel must all be running. A tunnel restart creates a new link; ask the host for it.</dd>
+      <dt>The authenticator code is rejected</dt><dd>Check that the entry belongs to your account and that your device clock is correct. Wait for the next code if you just used one. Five failed sign-ins lock the username for five minutes.</dd>
+      <dt>A page says Access denied</dt><dd>Your role or engagement does not cover that action. The denial is recorded in the audit log. Ask a partner to review your engagement assignment if you need access.</dd>
+      {% block troubleshooting_extra %}{% endblock %}
+      <dt>Switch between light and dark mode</dt><dd>Use the theme button beside your profile.</dd>
     </dl>
   </section>
 </div>

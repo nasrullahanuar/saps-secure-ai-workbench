@@ -56,6 +56,8 @@
         {% if draft.id in audit_reports %}
           {% set audit_report = audit_reports[draft.id] %}
           {% set report_is_draft = true %}
+          {% set audit_draft = draft %}
+          {% set show_audit_evaluation = false %}
           {% set interactive_procedures = true %}
           {% set audit_profile = audit_report_types[draft.draft_type] %}
           {% include 'partials/system_audit_report.html' %}
@@ -81,7 +83,10 @@
         {% else %}
           <form method="post" class="workflow-form" hx-boost="false">
             <input type="hidden" name="version" value="{{ version.number }}">
-            <label class="field"><span>Review comments (required for rejection)</span><textarea class="input" name="comments" rows="3" maxlength="2000"></textarea></label>
+            {% if draft.id in audit_reports %}
+            <label class="field"><span>Independent review rationale (required to approve or reject)</span><textarea class="input" name="comments" rows="3" maxlength="2000" minlength="10" required></textarea></label>
+            <label class="field"><span><input type="checkbox" name="criteria_reviewed" value="true" required> I independently checked each applicable criterion, evidence reference, test result, and auditor conclusion for this report version.</span></label>
+            {% else %}<label class="field"><span>Review comments (required for rejection)</span><textarea class="input" name="comments" rows="3" maxlength="2000"></textarea></label>{% endif %}
             <div class="draft-actions">
               <button class="btn btn-primary" type="submit" formaction="/drafts/{{ draft.id }}/approve">Approve report</button>
               <button class="btn btn-secondary" type="submit" formaction="/drafts/{{ draft.id }}/reject">Reject report</button>

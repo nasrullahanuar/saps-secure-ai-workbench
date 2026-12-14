@@ -1,4 +1,26 @@
 [[releases]]
+version = "0.6.12"
+date = 2026-12-14
+title = "Department audit programmes, decision standard and role-specific manuals"
+changes = [
+  "Add audit programmes for HR, Sales, Purchasing, DBMS and SDLC listing the client roles audited, assertions, core and supplementary evidence, accepted criteria and standard references.",
+  "Enforce a decision standard on the server: no exception needs every core evidence item and two evidence documents, an exception needs core evidence, and criteria must suit the department.",
+  "Add synthetic evidence packs for each department and an Audit Coverage page showing what has been audited, for Audit Staff and partners.",
+  "Replace the shared user manual with a separate manual for each role, each with its own system implementation and DBMS and SDLC section.",
+]
+
+[[releases]]
+version = "0.6.11"
+date = 2026-12-14
+title = "Department audits with criteria and evidence review gates"
+changes = [
+  "Add a dedicated HR systems and access audit focus with synthetic working-paper guidance and a COBIT objective mapping.",
+  "Require auditors to record applicable criteria, population, period, selection, work, same-engagement evidence, conclusions, and rationale for every audit procedure before submission.",
+  "Require partners to confirm independent criteria and evidence review and document decision rationale before approving or rejecting audit reports.",
+  "Update role-specific manuals, the Audit Task Guide, and System Documentation for department coverage and the evidence-based review workflow.",
+]
+
+[[releases]]
 version = "0.6.10"
 date = 2026-12-13
 title = "Secure temporary classroom tunnels"

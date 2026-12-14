@@ -1,0 +1,5 @@
+record_note,change_id,build_id,automated_tests,acceptance_test_for_requirement,uat_signed_by,uat_signed_on
+SYNTHETIC TRAINING DATA - TEST AND USER ACCEPTANCE RECORDS,,,,,,
+,CHG-DEMO-24,BUILD-DEMO-14,pass,UAT summary only,,
+,CHG-DEMO-55,BUILD-DEMO-22,pass,not identified,BO-DEMO-2,2026-10-12
+,CHG-DEMO-57,BUILD-DEMO-23,not run,none,,

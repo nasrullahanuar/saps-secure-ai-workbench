@@ -1,0 +1,7 @@
+record_note,account,account_type,privilege,owner,approved_ref,last_used
+SYNTHETIC TRAINING DATA - NIMBUS TRAINING DATABASE PRIVILEGED ACCOUNTS 2026-09-30,,,,,,
+,DEMO-DBA-03,named,db_owner,DBA-DEMO-3,AR-DEMO-02,2026-09-29
+,DEMO-DBA-07,named,db_owner,DBA-DEMO-7,,2026-09-30
+,svc_demo_app,service,read_write,APP-OWNER-DEMO-1,SVC-DEMO-01,2026-09-30
+,svc_demo_report,service,db_owner,,,2026-08-14
+,DEV-DEMO-5,named,db_owner,DEV-DEMO-5,,2026-09-21

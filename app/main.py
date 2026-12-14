@@ -64,8 +64,13 @@ from app.report_workflow import (
 )
 from app.scanner import scan_text
 from app.system_audit import (
-    AUDIT_PROFILES, AUDIT_REPORT_TYPES, COBIT_OBJECTIVES, MAX_AUDIT_BYTES, AuditFocus, AuditReport,
-    InvalidAuditReport, analyze_document,
+    AUDIT_CRITERION_SOURCES, AUDIT_PROFILES, AUDIT_REPORT_TYPES, COBIT_OBJECTIVES, MAX_AUDIT_BYTES,
+    AuditFocus, AuditReport, InvalidAuditReport, analyze_document, audit_decision_gaps,
+    program_for_report_type, redact_report_values,
+)
+from app.audit_programs import (
+    DECISION_RULES, DEPARTMENT_FOCUSES, EVIDENCE_PACK_FILES, IT_FOCUSES, MIN_NO_EXCEPTION_DOCUMENTS,
+    PROGRAMS, evidence_rule_gaps,
 )
 from app.vector_store import ChromaVectorStore
 from app.version import BUILD_REVISION, RELEASES, VERSION
@@ -80,7 +85,7 @@ AUDIT_SAMPLES = frozenset({
     "demo_dbms_audit.txt", "demo_dbms_change_audit.txt",
     "demo_sdlc_audit.txt", "demo_sdlc_traceability_audit.txt",
     "demo_purchases_audit.txt", "demo_sales_audit.txt",
-})
+}) | EVIDENCE_PACK_FILES
 MAX_UPLOAD_BYTES = 1_048_576
 REMINDER_WINDOW_DAYS = 7
 HELP_SOURCE_LINKS = {
@@ -142,6 +147,12 @@ def create_app(
     templates.env.globals["audit_profiles"] = AUDIT_PROFILES
     templates.env.globals["audit_report_types"] = AUDIT_REPORT_TYPES
     templates.env.globals["cobit_objectives"] = COBIT_OBJECTIVES
+    templates.env.globals["audit_criterion_sources"] = AUDIT_CRITERION_SOURCES
+    templates.env.globals.update(
+        audit_programs=PROGRAMS, department_focuses=DEPARTMENT_FOCUSES, it_focuses=IT_FOCUSES,
+        decision_rules=DECISION_RULES, min_no_exception_documents=MIN_NO_EXCEPTION_DOCUMENTS,
+        program_for_report_type=program_for_report_type,
+    )
     def is_loopback(host: str | None) -> bool:
         try:
             return ip_address(host).is_loopback
@@ -376,6 +387,17 @@ def create_app(
         })
         return RedirectResponse("/dashboard", status_code=303)
 
+    def document_label(document: Document) -> str:
+        """A readable label for an authorized document: its first descriptive line, not its storage name."""
+        try:
+            with (storage_root / document.storage_path).open(encoding="utf-8") as handle:
+                lines = [line.strip().strip(",") for line in handle.read(2000).splitlines() if line.strip(" ,")]
+        except OSError:
+            return document.filename
+        marked = [line for line in lines if "SYNTHETIC" in line.upper() or "FICTIONAL" in line.upper()]
+        label = (marked or lines or [document.filename])[0]
+        return label[:100]
+
     def scoped_document_list(session: Session, user: User, choices: list[dict]):
         return session.scalars(
             select(Document).where(
@@ -385,14 +407,20 @@ def create_app(
             ).order_by(Document.created_at.desc(), Document.id.desc())
         ).all()
 
-    @application.get("/profile/manual", response_class=HTMLResponse)
-    def user_manual(request: Request, user: User = Depends(require_user)):
-        return templates.TemplateResponse(request, "user_manual.html", {
+    def manual_values(user: User) -> dict:
+        return {
             "user": user,
             "general_model": settings.ollama_model,
             "embedding_model": settings.ollama_embedding_model,
             "audit_model": settings.ollama_audit_model or settings.ollama_model,
-        })
+        }
+
+    # Each role has its own manual; there is no shared all-roles manual.
+    MANUAL_TEMPLATES = {role: f"manuals/{role}.html" for role in ROLES}
+
+    @application.get("/profile/manual", response_class=HTMLResponse)
+    def user_manual(request: Request, user: User = Depends(require_user)):
+        return templates.TemplateResponse(request, MANUAL_TEMPLATES[user.role], manual_values(user))
 
     @application.post("/help/chat")
     async def app_help_chat(payload: AppHelpRequest, request: Request,
@@ -411,10 +439,8 @@ def create_app(
             return JSONResponse({"error": "Ask a question about using the workbench."}, status_code=400)
 
         docs = {
-            "user_manual": templates.get_template("user_manual.html").render(
-                request=request, user=user, general_model=settings.ollama_model,
-                embedding_model=settings.ollama_embedding_model,
-                audit_model=settings.ollama_audit_model or settings.ollama_model,
+            "user_manual": templates.get_template(MANUAL_TEMPLATES[user.role]).render(
+                request=request, **manual_values(user),
             )
         }
         if user.role in AUDIT_GUIDE_ROLES:
@@ -1095,6 +1121,38 @@ def create_app(
             )
         return query
 
+    require_audit_coverage = require_roles({"audit_staff", "partner"})
+
+    @application.get("/audit/coverage", response_class=HTMLResponse)
+    def audit_coverage(request: Request, session: Session = Depends(db_session),
+                       user: User = Depends(require_audit_coverage)):
+        """Show, per department programme, which audit reports exist and what the auditors concluded."""
+        query = visible_drafts(session, user).where(Draft.service_line == "audit")
+        drafts = session.scalars(query.order_by(Draft.created_at.desc())).all()
+        client_names = dict(session.execute(select(Client.id, Client.name)).all())
+        coverage = {focus: [] for focus in PROGRAMS}
+        for draft in drafts:
+            program = program_for_report_type(draft.draft_type)
+            if program is None:
+                continue
+            report = AuditReport.model_validate_json(draft.content)
+            core_keys = {item.key for item in program.core_evidence}
+            tallies = {"no_exception": 0, "exception": 0, "insufficient_evidence": 0, "": 0}
+            for procedure in report.procedures:
+                tallies[procedure.auditor_conclusion] += 1
+            obtained = {key for procedure in report.procedures for key in procedure.evidence_obtained} & core_keys
+            coverage[program.focus].append({
+                "draft": draft, "client": client_names.get(draft.client_id, "Client"),
+                "procedures": len(report.procedures), "tallies": tallies,
+                "areas": [procedure.area for procedure in report.procedures],
+                "core_obtained": len(obtained), "core_total": len(core_keys),
+                "gaps": len(audit_decision_gaps(report, program)),
+            })
+        audit_event(session, user.id, "audit_coverage_viewed", {"report_count": len(drafts)})
+        return templates.TemplateResponse(request, "audit_coverage.html", {
+            "user": user, "coverage": coverage, "status_labels": STATUS_LABELS,
+        })
+
     @application.get("/cosec/approved-reports")
     def cosec_approved_reports(request: Request, session: Session = Depends(db_session),
                                user: User = Depends(require_cosec)):
@@ -1137,6 +1195,31 @@ def create_app(
             ):
                 approval_details.setdefault(approval.draft_id, (approval, reviewer_name, preparer_name))
         audit_draft_ids = [draft.id for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES]
+        audit_evidence_documents = {}
+        if audit_draft_ids:
+            evidence_ids = {
+                document_id
+                for draft in drafts if draft.id in audit_draft_ids
+                for procedure in AuditReport.model_validate_json(draft.content).procedures
+                for document_id in procedure.supporting_document_ids
+            }
+            audit_evidence_documents = {
+                document.id: document for document in session.scalars(
+                    select(Document).where(
+                        Document.id.in_(evidence_ids),
+                        Document.service_line == "audit",
+                        Document.ingestion_status.in_(("accepted", "redacted")),
+                    )
+                )
+            } if evidence_ids else {}
+        audit_evidence_choices = {}
+        for draft in drafts:
+            if draft.id in audit_draft_ids and user.role == "audit_staff" and draft.prepared_by == user.id:
+                audit_evidence_choices[draft.id] = session.scalars(select(Document).where(
+                    Document.client_id == draft.client_id,
+                    Document.service_line == "audit",
+                    Document.ingestion_status.in_(("accepted", "redacted")),
+                ).order_by(Document.created_at.desc())).all()
         fee_proposals = {}
         if audit_draft_ids:
             fee_proposals = {proposal.draft_id: proposal for proposal in session.scalars(
@@ -1170,6 +1253,13 @@ def create_app(
             "approved_only": approved_only, "approval_status": approval_status, "approval_details": approval_details,
             "audit_reports": {draft.id: AuditReport.model_validate_json(draft.content)
                               for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
+            "audit_evidence_documents": audit_evidence_documents,
+            "audit_evidence_choices": audit_evidence_choices,
+            "document_labels": {
+                document.id: document_label(document)
+                for document in [*audit_evidence_documents.values(),
+                                 *[item for items in audit_evidence_choices.values() for item in items]]
+            },
             "audit_fee_proposals": fee_proposals,
             "audit_reminders": reminders,
             "error": None, "notice": request.query_params.get("notice"),
@@ -1227,12 +1317,26 @@ def create_app(
             fee_draft.id: AuditReport.model_validate_json(fee_draft.content)
             for _, fee_draft, _, _ in fee_review_items
         }
+        audit_evidence_documents = {}
+        evidence_ids = {
+            document_id for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES
+            for procedure in AuditReport.model_validate_json(versions[draft.id][0].content).procedures
+            for document_id in procedure.supporting_document_ids
+        }
+        if evidence_ids:
+            audit_evidence_documents = {
+                document.id: document for document in session.scalars(
+                    select(Document).where(Document.id.in_(evidence_ids), Document.service_line == "audit",
+                                          Document.ingestion_status.in_(("accepted", "redacted")))
+                )
+            }
         return templates.TemplateResponse(request, "approvals.html", {
             "user": user, "drafts": drafts, "versions": versions, "reviews": reviews,
             "status_labels": STATUS_LABELS, "departments": departments, "department": department,
             "cosec_report_type": COSEC_REPORT,
             "audit_reports": {draft.id: AuditReport.model_validate_json(versions[draft.id][0].content)
                               for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
+            "audit_evidence_documents": audit_evidence_documents,
             "fee_review_items": fee_review_items,
             "fee_reports": fee_reports,
         }, headers={"Cache-Control": "no-store"})
@@ -1401,6 +1505,22 @@ def create_app(
             content = validate_report(draft.content, structured, citations)
         except ValueError:
             reject_transition(session, user, draft_id, "submit", 422, "Report content or source references failed validation.")
+        if structured:
+            report = AuditReport.model_validate_json(content)
+            gaps = audit_decision_gaps(report, program_for_report_type(draft.draft_type))
+            if gaps:
+                reject_transition(session, user, draft_id, "submit", 422,
+                                  "Complete every procedure's applicable criterion, test record, evidence reference, and auditor conclusion "
+                                  "under the department audit programme before submission. First gap: " + gaps[0])
+            evidence_ids = {item for procedure in report.procedures for item in procedure.supporting_document_ids}
+            valid_ids = set(session.scalars(select(Document.id).where(
+                Document.id.in_(evidence_ids), Document.client_id == draft.client_id,
+                Document.service_line == draft.service_line,
+                Document.ingestion_status.in_(("accepted", "redacted")),
+            ))) if evidence_ids else set()
+            if valid_ids != evidence_ids:
+                reject_transition(session, user, draft_id, "submit", 422,
+                                  "Every evidence document must belong to this report's assigned audit engagement.")
         previous = current_version(session, draft_id)
         version = snapshot(draft_id, previous.number + 1 if previous else 1, content, citations, structured)
         if not transition(session, draft, "submitted", content=content):
@@ -1441,12 +1561,94 @@ def create_app(
             })
         return RedirectResponse(f"/drafts#draft-{draft_id}", status_code=303)
 
+    @application.post("/drafts/{draft_id}/audit-evaluation")
+    def save_audit_evaluation(
+        draft_id: int,
+        procedure_index: int = Form(..., ge=0, le=7),
+        criterion_source: str = Form(..., max_length=100),
+        criterion_reference: str = Form(..., min_length=3, max_length=240),
+        criterion_description: str = Form(..., min_length=10, max_length=1000),
+        population: str = Form(..., min_length=3, max_length=500),
+        period: str = Form(..., min_length=3, max_length=200),
+        selection_basis: str = Form(..., min_length=3, max_length=500),
+        work_performed: str = Form(..., min_length=3, max_length=2000),
+        supporting_document_ids: list[int] = Form([]),
+        evidence_obtained: list[str] = Form([]),
+        evidence_gap: str = Form("", max_length=1000),
+        auditor_conclusion: str = Form(...),
+        decision_rationale: str = Form(..., min_length=3, max_length=1000),
+        session: Session = Depends(db_session), user: User = Depends(require_audit),
+    ):
+        draft = load_report(session, user, draft_id)
+        if draft.draft_type not in AUDIT_REPORT_TYPES or draft.prepared_by != user.id or draft.status != "draft":
+            reject_transition(session, user, draft_id, "audit_evaluation", 403,
+                              "Only the assigned preparer can document an evaluation on an open audit draft.")
+        if criterion_source not in AUDIT_CRITERION_SOURCES:
+            reject_transition(session, user, draft_id, "audit_evaluation", 422,
+                              "Choose a recognized criterion source.")
+        if auditor_conclusion not in {"no_exception", "exception", "insufficient_evidence"}:
+            reject_transition(session, user, draft_id, "audit_evaluation", 422,
+                              "Choose a supported conclusion or insufficient evidence.")
+        report = AuditReport.model_validate_json(draft.content)
+        if procedure_index >= len(report.procedures):
+            reject_transition(session, user, draft_id, "audit_evaluation", 404, "Audit procedure not found.")
+        selected_ids = set(supporting_document_ids)
+        valid_ids = set(session.scalars(select(Document.id).where(
+            Document.id.in_(selected_ids), Document.client_id == draft.client_id,
+            Document.service_line == draft.service_line,
+            Document.ingestion_status.in_(("accepted", "redacted")),
+        ))) if selected_ids else set()
+        if valid_ids != selected_ids:
+            reject_transition(session, user, draft_id, "audit_evaluation", 422,
+                              "Select evidence documents from this assigned audit engagement only.")
+        if auditor_conclusion in {"no_exception", "exception"} and not selected_ids:
+            reject_transition(session, user, draft_id, "audit_evaluation", 422,
+                              "Link supporting documents for an exception or no-exception conclusion.")
+        if auditor_conclusion == "insufficient_evidence" and len(evidence_gap.strip()) < 10:
+            reject_transition(session, user, draft_id, "audit_evaluation", 422,
+                              "Describe the evidence limitation and follow-up needed.")
+        # Department decision standard: accepted criteria, core evidence and corroboration.
+        rule_gaps = evidence_rule_gaps(
+            program_for_report_type(draft.draft_type), prefix=f"Procedure {procedure_index + 1}",
+            criterion_source=criterion_source, conclusion=auditor_conclusion,
+            evidence_obtained=evidence_obtained, document_count=len(selected_ids),
+        )
+        if rule_gaps:
+            audit_event(session, user.id, "audit_decision_rule_blocked", {
+                "draft_id": draft.id, "procedure_index": procedure_index, "conclusion": auditor_conclusion,
+                "rule_count": len(rule_gaps),
+            })
+            reject_transition(session, user, draft_id, "audit_evaluation", 422, rule_gaps[0])
+        procedure = report.procedures[procedure_index]
+        procedure.criterion_source = criterion_source
+        procedure.criterion_reference = scan_text(criterion_reference).redacted_text.strip()
+        procedure.criterion_description = scan_text(criterion_description).redacted_text.strip()
+        procedure.population = scan_text(population).redacted_text.strip()
+        procedure.period = scan_text(period).redacted_text.strip()
+        procedure.selection_basis = scan_text(selection_basis).redacted_text.strip()
+        procedure.work_performed = scan_text(work_performed).redacted_text.strip()
+        procedure.supporting_document_ids = sorted(selected_ids)
+        procedure.evidence_obtained = sorted(set(evidence_obtained))
+        procedure.evidence_gap = scan_text(evidence_gap).redacted_text.strip()
+        procedure.auditor_conclusion = auditor_conclusion
+        procedure.decision_rationale = scan_text(decision_rationale).redacted_text.strip()
+        updated_content = AuditReport.model_validate(redact_report_values(report.model_dump())).model_dump_json()
+        if not transition(session, draft, "draft", content=updated_content):
+            reject_transition(session, user, draft_id, "audit_evaluation", 409, "The report changed. Reload and try again.")
+        audit_event(session, user.id, "audit_procedure_evaluated", {
+            "draft_id": draft.id, "procedure_index": procedure_index,
+            "criterion_source": criterion_source, "conclusion": auditor_conclusion,
+            "evidence_document_ids": sorted(selected_ids),
+            "evidence_items_obtained": sorted(set(evidence_obtained)),
+        })
+        return RedirectResponse(f"/drafts#draft-{draft_id}", status_code=303)
+
     @application.post("/drafts/{draft_id}/review")
     @application.post("/drafts/{draft_id}/approve")
     @application.post("/drafts/{draft_id}/reject")
     def decide_report(
         draft_id: int, request: Request, version: int | None = Form(None, ge=1),
-        comments: str = Form("", max_length=2000),
+        comments: str = Form("", max_length=2000), criteria_reviewed: bool = Form(False),
         session: Session = Depends(db_session), user: User = Depends(require_partner),
     ):
         action = request.scope["route"].path.rsplit("/", 1)[1]
@@ -1462,6 +1664,23 @@ def create_app(
         submitted = current_version(session, draft_id)
         if draft.status != required or submitted is None or submitted.number != version:
             reject_transition(session, user, draft_id, action, 409, "The report status or version changed. Open the review queue.")
+        if action in {"approve", "reject"} and draft.draft_type in AUDIT_REPORT_TYPES:
+            reviewed_report = AuditReport.model_validate_json(submitted.content)
+            if audit_decision_gaps(reviewed_report, program_for_report_type(draft.draft_type)):
+                reject_transition(session, user, draft_id, action, 409,
+                                  "This report version lacks complete criteria, work, evidence, or auditor conclusions.")
+            evidence_ids = {item for procedure in reviewed_report.procedures for item in procedure.supporting_document_ids}
+            valid_ids = set(session.scalars(select(Document.id).where(
+                Document.id.in_(evidence_ids), Document.client_id == draft.client_id,
+                Document.service_line == draft.service_line,
+                Document.ingestion_status.in_(("accepted", "redacted")),
+            ))) if evidence_ids else set()
+            if valid_ids != evidence_ids:
+                reject_transition(session, user, draft_id, action, 409,
+                                  "This report version references evidence outside its assigned engagement.")
+            if not criteria_reviewed or len(comments.strip()) < 10:
+                reject_transition(session, user, draft_id, action, 422,
+                                  "Independently review the criteria and evidence and record review rationale.")
         safe_comments = scan_text(comments).redacted_text.strip()
         if action == "reject" and not safe_comments:
             reject_transition(session, user, draft_id, action, 422, "Review comments are required when rejecting a report.")
@@ -1523,9 +1742,19 @@ def create_app(
                 "Cache-Control": "no-store",
             })
         if draft.draft_type in AUDIT_REPORT_TYPES:
+            export_report = AuditReport.model_validate_json(content)
+            evidence_ids = {item for procedure in export_report.procedures for item in procedure.supporting_document_ids}
+            evidence_documents = {
+                item.id: item for item in session.scalars(select(Document).where(
+                    Document.id.in_(evidence_ids), Document.client_id == draft.client_id,
+                    Document.service_line == draft.service_line,
+                    Document.ingestion_status.in_(("accepted", "redacted")),
+                ))
+            } if evidence_ids else {}
             return templates.TemplateResponse(request, "system_audit_export.html", {
-                "audit_report": AuditReport.model_validate_json(content),
+                "audit_report": export_report, "audit_draft": draft,
                 "audit_profile": AUDIT_REPORT_TYPES[draft.draft_type],
+                "audit_evidence_documents": evidence_documents,
                 "report_label": f"Draft {draft.id} · Document {citations[0]['document_id']}",
             }, headers={
                 "Content-Disposition": f'attachment; filename="system-audit-{draft.id}.html"',

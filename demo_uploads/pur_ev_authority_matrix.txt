@@ -1,0 +1,7 @@
+FICTIONAL POLICY | Orchard Training Supplies | Procurement and Delegation of Authority v3.0 approved 2026-01-10
+SYNTHETIC TRAINING DATA ONLY.
+1. Purchase orders up to MYR 5,000 need finance manager approval. Above MYR 5,000 need director approval.
+2. The requester or purchasing officer who raises an order must not approve it.
+3. Invoices are posted only after a three-way match of order, goods received note and invoice. Price differences above 2 percent need finance manager approval.
+4. Goods received on or before the last day of the month are recorded as a liability in that month, even when the invoice arrives later.
+5. Supplier creation and payment-detail changes need finance manager approval. Accounts payable clerks must not approve them.

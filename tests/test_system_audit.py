@@ -10,13 +10,16 @@ from decimal import Decimal
 import pymupdf
 import pyotp
 import pytest
+from sqlalchemy import select
 from docx import Document
 from openpyxl import Workbook
 
 from app.auth import hash_password
 from app.audit_fees import calculate_audit_fee
 from app.database import initialize_database
-from app.models import Engagement, User
+from app.models import Document as AuditDocument, Draft, Engagement, User
+from app.audit_programs import PROGRAMS
+from app.system_audit import AuditReport
 from test_ingestion_gate import make_client
 
 
@@ -195,7 +198,7 @@ def test_upload_to_rendered_report(tmp_path, extension):
     assert "unrelated-name" not in messages[1]["content"]
     assert "procedures" in schema["required"]
     draft_page = client.get("/drafts")
-    for label in ["Expected control condition", "Verified audit findings", "Audit Evidence", "Procedure flow"]:
+    for label in ["Expected control condition", "Audit conclusion status", "Audit Evidence", "Procedure flow"]:
         assert label in draft_page.text
 
 
@@ -265,6 +268,7 @@ def test_scanned_pdf_uses_ocr_and_explains_missing_ocr(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize(("focus", "heading", "guidance"), [
     (None, "General information systems audit", None),
+    ("hr", "HR systems and access audit", "joiner, mover and leaver records"),
     ("dbms", "Database management system (DBMS) audit", "backup and restore evidence"),
     ("sdlc", "Software development life cycle (SDLC) audit", "deployment approval"),
     ("purchases", "Purchases and payables audit", "goods receipt"),
@@ -272,7 +276,7 @@ def test_scanned_pdf_uses_ocr_and_explains_missing_ocr(tmp_path, monkeypatch):
 ])
 def test_report_download_after_independent_approval(tmp_path, focus, heading, guidance):
     model = RecordingModel()
-    client, db_url, client_id, _ = make_client(tmp_path, model)
+    client, db_url, client_id, other_id = make_client(tmp_path, model)
     url = audit_url(client, client_id, "txt")
     if focus is None:
         assert client.post(url, data={"audit_focus": "unsupported"}).status_code == 422
@@ -300,6 +304,10 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
         rejected_status = client.get(f"/audit-jobs/{rejected_job[1]}")
         assert rejected_status.json()["status"] == "failed"
         assert "incomplete or ungrounded" in rejected_status.json()["error"]
+    if focus == "hr":
+        allowed = model.calls[0][1]["$defs"]["AuditProcedure"]["properties"]["framework_alignment"]["enum"]
+        assert allowed == ["", "APO07", "DSS05"]
+        assert "HR systems and access audit" in client.get("/profile/manual/audit").text
     if focus in {"purchases", "sales"}:
         assert "Auditor assessment pending." in draft_page.text
         assert "Information to obtain" in draft_page.text
@@ -316,6 +324,60 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
         session.add(reviewer)
         session.flush()
         session.add(Engagement(user_id=reviewer.id, client_id=client_id, service_line="audit"))
+    assert client.post(draft_url + "/submit", follow_redirects=False).status_code == 422
+    with initialize_database(db_url)() as session:
+        evidence_id = session.scalar(select(AuditDocument.id).where(
+            AuditDocument.client_id == client_id, AuditDocument.service_line == "audit",
+        ))
+    with initialize_database(db_url).begin() as session:
+        other_document = AuditDocument(
+            client_id=other_id, service_line="audit", filename="other_scope.txt",
+            classification="internal", storage_path="documents/2/audit/other.txt",
+            content_hash="synthetic-other-scope-hash", ingestion_status="accepted",
+        )
+        session.add(other_document)
+        second_document = AuditDocument(
+            client_id=client_id, service_line="audit", filename="second_evidence.txt",
+            classification="internal", storage_path="documents/1/audit/second.txt",
+            content_hash="synthetic-second-evidence-hash", ingestion_status="accepted",
+        )
+        session.add(second_document)
+        session.flush()
+        other_evidence_id = other_document.id
+        second_evidence_id = second_document.id
+    program = PROGRAMS.get(focus)
+    with initialize_database(db_url)() as session:
+        report = AuditReport.model_validate_json(session.get(Draft, draft_id).content)
+        procedure_count = len(report.procedures)
+    for procedure_index in range(procedure_count):
+        evaluation = {
+            "procedure_index": procedure_index,
+            "criterion_source": "Entity policy or procedure",
+            "criterion_reference": "POL-AUDIT-01 version 2",
+            "criterion_description": "The approved policy requires independent review by the next business day.",
+            "population": "All synthetic records in the uploaded sample period",
+            "period": "1 September through 30 September 2026",
+            "selection_basis": "Full population of the supplied fictional sample; scope reconciled to the file.",
+            "work_performed": "Compared the source records to the stated requirement and recorded the observed result.",
+            "auditor_conclusion": "no_exception",
+            "decision_rationale": "The referenced records support the requirement for the period tested.",
+        }
+        assert client.post(draft_url + "/audit-evaluation", data={
+            **evaluation, "supporting_document_ids": str(other_evidence_id),
+        }).status_code == 422
+        if program:
+            # Department decision standard: one document and no core evidence cannot support "no exception".
+            assert client.post(draft_url + "/audit-evaluation", data={
+                **evaluation, "supporting_document_ids": str(evidence_id),
+            }).status_code == 422
+            evaluation["evidence_obtained"] = [item.key for item in program.core_evidence]
+        saved = client.post(draft_url + "/audit-evaluation", data={
+            **evaluation,
+            "supporting_document_ids": [str(evidence_id), str(second_evidence_id)],
+        }, follow_redirects=False)
+        assert saved.status_code == 303, saved.text
+    if focus in {"purchases", "sales"}:
+        assert "Auditor assessment recorded." in client.get("/drafts").text
     assert client.post(draft_url + "/submit", follow_redirects=False).status_code == 303
     client.post("/logout")
     login = client.post("/login", data={
@@ -325,17 +387,24 @@ def test_report_download_after_independent_approval(tmp_path, focus, heading, gu
     approvals = client.get("/approvals")
     assert "Nimbus payroll" in approvals.text
     assert f"<h2>Preliminary {heading} report</h2>" in approvals.text
-    for transition in ["review", "approve"]:
-        assert client.post(f"{draft_url}/{transition}", data={"version": 1}, follow_redirects=False).status_code == 303
+    assert client.post(f"{draft_url}/review", data={"version": 1}, follow_redirects=False).status_code == 303
+    assert client.post(f"{draft_url}/approve", data={
+        "version": 1, "comments": "Reviewed the criteria and evidence for the recorded procedures.",
+    }, follow_redirects=False).status_code == 422
+    assert client.post(f"{draft_url}/approve", data={
+        "version": 1, "comments": "Reviewed the criteria and evidence for the recorded procedures.",
+        "criteria_reviewed": "true",
+    }, follow_redirects=False).status_code == 303
     report = client.get(draft_url + "/export")
     assert report.status_code == 200
     assert "attachment" in report.headers["Content-Disposition"]
     assert "Nimbus export and approval logs" in report.text
-    assert f"<title>Preliminary {heading} report</title>" in report.text
+    assert f"<title>Reviewed {heading} report</title>" in report.text
+    assert "No exception identified" in report.text
     if focus in {"dbms", "sdlc"}:
         assert "Suggested COBIT 2019 objective" in report.text
     if focus in {"purchases", "sales"}:
-        assert "Auditor assessment pending." in report.text
+        assert "Auditor assessment recorded." in report.text
     assert "<summary>Procedure flow</summary>" not in report.text
 
 

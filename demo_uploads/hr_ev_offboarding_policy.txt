@@ -1,0 +1,9 @@
+FICTIONAL POLICY | Nimbus Training Payroll | Access Management Policy v2.1 approved 2026-01-05
+SYNTHETIC TRAINING DATA ONLY.
+1. Access for a leaver must be disabled by the end of the last working day.
+2. A mover keeps only the access needed for the new role. Previous-role access is removed within 3 working days of the transfer.
+3. Every new or changed access right needs an approved HR event or access request.
+4. The person who raises an HR event must not approve it.
+5. Line managers recertify all access to payroll and HR systems each quarter. The recertification is signed and dated.
+6. Any exception to these rules needs written approval from the HR manager and the IT manager before the deadline.
+7. Payroll master-data changes need a preparer and a different approver.

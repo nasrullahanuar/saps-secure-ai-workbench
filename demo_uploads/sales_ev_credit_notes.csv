@@ -1,0 +1,4 @@
+record_note,credit_note_id,invoice_id,issue_date,amount_myr,reason,prepared_by,approved_by
+SYNTHETIC TRAINING DATA - CREDIT NOTES 2026-11-01 TO 2026-11-15,,,,,,,
+,CN-DEMO-07,SALE-DEMO-18,2026-11-05,6000.00,,SE-DEMO-2,
+,CN-DEMO-08,SALE-DEMO-16,2026-11-09,300.00,one damaged kit,SE-DEMO-1,SM-DEMO-1

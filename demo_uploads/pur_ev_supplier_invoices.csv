@@ -1,0 +1,5 @@
+record_note,invoice_id,supplier,po_id,invoice_date,qty,total_myr
+SYNTHETIC TRAINING DATA - SUPPLIER INVOICES,,,,,,
+,PUR-DEMO-31,Fictional Supplier One,PO-DEMO-31,2026-10-29,40,4800.00
+,PUR-DEMO-44,Fictional Supplier Three,PO-DEMO-44,2026-10-29,6,5400.00
+,PUR-DEMO-42,Fictional Supplier Two,PO-DEMO-42,2026-11-02,20,1200.00

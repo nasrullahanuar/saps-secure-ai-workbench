@@ -1,0 +1,6 @@
+record_note,order_id,customer,order_date,item,qty,unit_price_myr,approved_by,credit_check
+SYNTHETIC TRAINING DATA - FICTIONAL ORCHARD TRAINING SALES,,,,,,,,
+,SO-DEMO-16,Fictional Customer Alpha,2026-10-20,Training kit,10,300.00,SM-DEMO-1,passed
+,SO-DEMO-18,Fictional Customer Beta,2026-10-28,Training kit,20,300.00,SM-DEMO-1,passed
+,SO-DEMO-23,Fictional Customer Gamma,2026-10-27,Lab bundle,5,900.00,SM-DEMO-1,passed
+,SO-DEMO-25,Fictional Customer Delta,2026-10-29,Training kit,8,270.00,SE-DEMO-3,not recorded

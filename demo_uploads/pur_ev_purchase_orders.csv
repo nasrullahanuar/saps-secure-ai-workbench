@@ -1,0 +1,6 @@
+record_note,po_id,supplier,po_date,item,qty,unit_price_myr,total_myr,requested_by,approved_by
+SYNTHETIC TRAINING DATA - FICTIONAL ORCHARD TRAINING SUPPLIES,,,,,,,,,
+,PO-DEMO-31,Fictional Supplier One,2026-10-12,Printer toner,40,120.00,4800.00,REQ-DEMO-4,FM-DEMO-1
+,PO-DEMO-42,Fictional Supplier Two,2026-10-20,Lab cables,20,60.00,1200.00,REQ-DEMO-2,FM-DEMO-1
+,PO-DEMO-44,Fictional Supplier Three,2026-10-22,Desk chairs,6,850.00,5100.00,PO-OFF-DEMO-1,PO-OFF-DEMO-1
+,PO-DEMO-45,Fictional Supplier One,2026-10-25,Paper reams,100,14.00,1400.00,REQ-DEMO-4,FM-DEMO-1

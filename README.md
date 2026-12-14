@@ -216,6 +216,16 @@ For purchases and sales, choose the corresponding audit focus. The draft identif
 
 For additional synthetic accounting scenarios, see [ACCOUNTING_DEMO.md](ACCOUNTING_DEMO.md).
 
+### Department audit programmes and evidence packs
+
+`app/audit_programs.py` defines one audit programme each for HR, Sales, Purchasing, DBMS and SDLC: the client roles audited, assertions, core and supplementary evidence, accepted criteria and standard references. Each programme has a synthetic evidence pack in `demo_uploads/` (files named `hr_ev_*`, `sales_ev_*`, `pur_ev_*`, `dbms_ev_*` and `sdlc_ev_*`, plus the working papers above) with deliberate exceptions to find.
+
+The server applies a decision standard to every procedure: **No exception** needs every core evidence item and at least two linked evidence documents; **Exception** needs at least one core evidence item; the criterion source must be accepted for the department. **Audit Coverage** (`/audit/coverage`, Audit Staff and partners only) shows what has been audited per department.
+
+To preload the packs into a workspace's Client A audit engagement, run `python -m scripts.load_audit_evidence_packs --username demo_audit --client SYNTH-A`. It uses the ingestion scanner, logs each file in the audit chain and skips files already loaded. Run `python -m pytest tests/test_audit_programs.py` to check the decision standard; evidence is written to `evidence/`.
+
+Each role has its own manual at **Profile → User Manual** (`app/templates/manuals/<role>.html`), including a system implementation table and a DBMS and SDLC section.
+
 ## Company Secretarial AI Workbench
 
 Open **CoSec AI** using an active CoSec staff account. The dashboard shows the signed-in staff member's assigned engagements, documents, and report activity, plus the compliance tasks and approved reports visible in those engagements. Potential exceptions count reports with a flagged evidence gap or inconsistency.

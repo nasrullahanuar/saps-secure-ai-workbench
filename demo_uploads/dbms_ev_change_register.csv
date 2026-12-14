@@ -1,0 +1,5 @@
+record_note,change_id,description,change_type,approved_at,deployed_at,approved_by,deployed_by,emergency_ref
+SYNTHETIC TRAINING DATA - DATABASE CHANGE REGISTER SEP-OCT 2026,,,,,,,,
+,CHG-DEMO-12,Add index to payroll table,routine,2026-09-14 16:00,2026-09-15 08:30,CAB-DEMO-1,DEMO-DBA-03,
+,CHG-DEMO-41,Alter customer schema,routine,2026-10-08 14:00,2026-10-08 09:00,CAB-DEMO-1,DEMO-DBA-07,
+,CHG-DEMO-43,Grant report role,routine,2026-10-15 10:00,2026-10-15 11:00,DEMO-DBA-07,DEMO-DBA-07,

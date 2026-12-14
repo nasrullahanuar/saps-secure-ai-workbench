@@ -1,0 +1,72 @@
+{#- One department chapter, drawn from app/audit_programs.py so the manual matches the enforced rules. -#}
+{% from "partials/flow_diagram.html" import flow %}
+{% macro department_chapter(program, mode) %}
+<section class="card card-body" id="dept-{{ program.focus }}">
+  <h2>{{ program.department }} audit</h2>
+  <p>{{ program.objective }}</p>
+
+  <h3>Client roles audited and what is tested</h3>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{ program.department }} roles audited">
+    <table class="data-table">
+      <thead><tr><th scope="col">Role at the client</th><th scope="col">What the auditor tests</th></tr></thead>
+      <tbody>{% for item in program.roles_audited %}<tr><th scope="row">{{ item.role }}</th><td>{{ item.tested }}</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <p><strong>Assertions and control objectives:</strong></p>
+  <ul>{% for assertion in program.assertions %}<li>{{ assertion }}</li>{% endfor %}</ul>
+  <p><strong>Segregation-of-duties conflicts:</strong> {{ program.segregation_conflicts | join(' ') }}</p>
+
+  <h3>Evidence the file must contain</h3>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="{{ program.department }} evidence">
+    <table class="data-table">
+      <thead><tr><th scope="col">Evidence</th><th scope="col">Type</th><th scope="col">Why it is needed</th></tr></thead>
+      <tbody>
+        {% for item in program.core_evidence %}<tr><th scope="row">{{ item.label }}</th><td>Core</td><td>{{ item.purpose }}</td></tr>{% endfor %}
+        {% for item in program.supplementary_evidence %}<tr><th scope="row">{{ item.label }}</th><td>Supplementary</td><td>{{ item.purpose }}</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  <h3>Standards and accepted criteria</h3>
+  <p><strong>Criterion sources the server accepts for this department:</strong> {{ program.accepted_criteria | join('; ') }}.</p>
+  <ul>{% for reference in program.standard_references %}<li>{{ reference }}</li>{% endfor %}</ul>
+
+  {% if mode == "perform" %}
+  <h3>Perform the {{ program.department }} audit</h3>
+  {{ flow([
+    ("1. Download the evidence pack", "Download every file listed below. The working paper describes the scope; the other files are the records you test."),
+    ("2. Upload to your engagement", "Open Upload, choose your Audit engagement and upload each file. Check that each upload is accepted."),
+    ("3. Generate procedures", "Open the working paper in System Audit AI and choose the " ~ program.department ~ " focus. The AI proposes risks and procedures and lists missing core evidence."),
+    ("4. Test against the records", "For each procedure, define the population and period, select items, and compare the records with the policy. Note every difference."),
+    ("5. Record the evaluation", "In My Drafts, choose an accepted criterion source and exact reference, tick the evidence obtained, link the evidence files and choose a conclusion under the decision standard."),
+    ("6. Submit for partner review", "Submit when every procedure is complete. The server rechecks the decision standard and engagement scope.")
+  ], program.department ~ " audit steps") }}
+  <p><strong>Synthetic evidence pack:</strong>
+    {% for filename in program.evidence_pack %}<a href="/profile/manual/audit/samples/{{ filename }}">{{ filename }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  {% else %}
+  <h3>Review a {{ program.department }} report</h3>
+  {{ flow([
+    ("Check scope", "Confirm the population and period cover the department's activity, and the selection basis is reasonable."),
+    ("Check criteria", "Confirm each criterion source is accepted for " ~ program.department ~ " and the exact reference applies to the client."),
+    ("Check evidence", "Open the linked evidence. A no-exception conclusion needs every core item and at least two separate documents."),
+    ("Check conclusions", "Confirm that each exception is supported, segregation conflicts are considered, and evidence gaps are not reported as passes."),
+    ("Decide", "Tick the independent review confirmation, write your rationale and approve, or reject with comments.")
+  ], program.department ~ " review steps") }}
+  {% endif %}
+
+  <details class="manual-disclosure">
+    <summary>Training answer key: what a complete test of the {{ program.department }} pack should find</summary>
+    <ul>{% for finding in program.expected_findings %}<li>{{ finding }}</li>{% endfor %}</ul>
+    <p>Use this after testing to check coverage. Your conclusion must still rest on the evidence you linked.</p>
+  </details>
+</section>
+{% endmacro %}
+
+{% macro decision_standard_table() %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="Decision standard">
+  <table class="data-table">
+    <thead><tr><th scope="col">Conclusion</th><th scope="col">What the server requires</th></tr></thead>
+    <tbody>{% for key, label, rule in decision_rules %}<tr><th scope="row">{{ label }}</th><td>{{ rule }}</td></tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endmacro %}

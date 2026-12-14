@@ -5,6 +5,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
+from app.audit_programs import PROGRAMS, evidence_rule_gaps
 from app.prompt_security import wrap_untrusted_source
 from app.scanner import scan_text
 
@@ -12,8 +13,9 @@ from app.scanner import scan_text
 Text = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=1000)]
 RiskLevel = Literal["High", "Medium", "Low"]
 MAX_AUDIT_BYTES = 44000
-AuditFocus = Literal["general", "dbms", "sdlc", "purchases", "sales"]
+AuditFocus = Literal["general", "hr", "dbms", "sdlc", "purchases", "sales"]
 COBIT_OBJECTIVES = {
+    "APO07": "Managed Human Resources",
     "BAI02": "Managed Requirements Definition",
     "BAI03": "Managed Solutions Identification and Build",
     "BAI06": "Managed IT Changes",
@@ -21,6 +23,17 @@ COBIT_OBJECTIVES = {
     "DSS04": "Managed Continuity",
     "DSS05": "Managed Security Services",
 }
+AUDIT_CRITERION_SOURCES = (
+    "Entity policy or procedure",
+    "Malaysia Approved Standards on Auditing (ISA)",
+    "ISACA ITAF 5th Edition",
+    "COBIT 2019",
+    "ISO/IEC 27001:2022",
+    "NIST SP 800-53 Rev. 5",
+    "MASB approved accounting standards (MFRS / MPERS)",
+    "Malaysian legislation (e.g. PDPA 2010, Employment Act 1955)",
+    "Other approved engagement criteria",
+)
 
 
 @dataclass(frozen=True)
@@ -34,6 +47,19 @@ class AuditProfile:
 
 AUDIT_PROFILES: dict[AuditFocus, AuditProfile] = {
     "general": AuditProfile("General information systems audit", "system_audit_procedures"),
+    "hr": AuditProfile(
+        "HR systems and access audit",
+        "hr_audit_procedures",
+        "Focus on HR process and system evidence. Where supported, consider approved joiner, mover and leaver records; "
+        "timely access changes; privileged access to payroll and personnel records; segregation between payroll "
+        "preparation, approval and release; periodic access recertification; and protection of sensitive HR data. "
+        "Define the population and period, reconcile HR events to access and payroll records, and distinguish an "
+        "unsupported control from missing evidence. Use read-only evidence and do not infer a violation from one case.",
+        ("APO07", "DSS05"),
+        "Compare the HR event population and period with approved personnel records, access-change history, "
+        "payroll role assignments and relevant policy. Obtain corroborating, redacted evidence and assess each "
+        "control against the entity's approved criteria.",
+    ),
     "dbms": AuditProfile(
         "Database management system (DBMS) audit",
         "dbms_audit_procedures",
@@ -80,6 +106,12 @@ AUDIT_PROFILES: dict[AuditFocus, AuditProfile] = {
     ),
 }
 AUDIT_REPORT_TYPES = {profile.draft_type: profile for profile in AUDIT_PROFILES.values()}
+FOCUS_BY_REPORT_TYPE = {profile.draft_type: focus for focus, profile in AUDIT_PROFILES.items()}
+
+
+def program_for_report_type(draft_type: str):
+    """Return the department audit programme for a report type, or None for a general IT audit."""
+    return PROGRAMS.get(FOCUS_BY_REPORT_TYPE.get(draft_type, ""))
 
 
 class AuditProcedure(BaseModel):
@@ -100,6 +132,23 @@ class AuditProcedure(BaseModel):
     expected_condition: Text
     recommendation: Text
     framework_alignment: str
+    criterion_source: Literal[
+        "", "Entity policy or procedure", "Malaysia Approved Standards on Auditing (ISA)",
+        "ISACA ITAF 5th Edition", "COBIT 2019", "ISO/IEC 27001:2022",
+        "NIST SP 800-53 Rev. 5", "MASB approved accounting standards (MFRS / MPERS)",
+        "Malaysian legislation (e.g. PDPA 2010, Employment Act 1955)", "Other approved engagement criteria",
+    ] = ""
+    criterion_reference: str = ""
+    criterion_description: str = ""
+    population: str = ""
+    period: str = ""
+    selection_basis: str = ""
+    work_performed: str = ""
+    supporting_document_ids: list[int] = Field(default_factory=list, max_length=20)
+    evidence_obtained: list[str] = Field(default_factory=list, max_length=20)
+    evidence_gap: str = ""
+    auditor_conclusion: Literal["", "no_exception", "exception", "insufficient_evidence"] = ""
+    decision_rationale: str = ""
 
 
 class AuditReport(BaseModel):
@@ -148,6 +197,9 @@ scenario, use Malaysia-adopted ISA topics only as planning context where relevan
 documentation (ISA 230), risk assessment (ISA 315) and audit evidence (ISA 500).
 Never invent clause numbers,
 evidence, findings or compliance conclusions. Leave framework_alignment empty if inapplicable.
+Leave all criterion, population, period, work-performed, evidence, and auditor-decision fields empty;
+those are completed by the human auditor after performing the work. A suggested framework mapping is
+not an engagement criterion and does not represent compliance.
 """
 
 
@@ -156,7 +208,43 @@ def redact_report_values(value):
         return scan_text(value).redacted_text
     if isinstance(value, list):
         return [redact_report_values(item) for item in value]
-    return {key: redact_report_values(item) for key, item in value.items()}
+    if isinstance(value, dict):
+        return {key: redact_report_values(item) for key, item in value.items()}
+    return value
+
+
+def audit_decision_gaps(report: AuditReport, program=None) -> list[str]:
+    """Return human audit work that must be documented before submission.
+
+    When a department programme applies, its evidence and criteria rules are enforced as well.
+    """
+    gaps = []
+    for index, procedure in enumerate(report.procedures, 1):
+        prefix = f"Procedure {index} ({procedure.area})"
+        if not procedure.criterion_source:
+            gaps.append(f"{prefix}: select the applicable engagement criterion source.")
+        if len(procedure.criterion_reference.strip()) < 3:
+            gaps.append(f"{prefix}: record the exact policy, standard, or control reference and edition.")
+        if len(procedure.criterion_description.strip()) < 10:
+            gaps.append(f"{prefix}: describe the criterion that applies to this test.")
+        for field, label in ((procedure.population, "population"), (procedure.period, "period"),
+                             (procedure.selection_basis, "selection basis"),
+                             (procedure.work_performed, "work performed"),
+                             (procedure.decision_rationale, "decision rationale")):
+            if len(field.strip()) < 3:
+                gaps.append(f"{prefix}: document the {label}.")
+        if not procedure.auditor_conclusion:
+            gaps.append(f"{prefix}: record the auditor conclusion.")
+        if procedure.auditor_conclusion in {"no_exception", "exception"} and not procedure.supporting_document_ids:
+            gaps.append(f"{prefix}: link at least one supporting evidence document or select insufficient evidence.")
+        if procedure.auditor_conclusion == "insufficient_evidence" and len(procedure.evidence_gap.strip()) < 10:
+            gaps.append(f"{prefix}: describe the evidence limitation and follow-up needed.")
+        gaps.extend(evidence_rule_gaps(
+            program, prefix=prefix, criterion_source=procedure.criterion_source,
+            conclusion=procedure.auditor_conclusion, evidence_obtained=procedure.evidence_obtained,
+            document_count=len(procedure.supporting_document_ids),
+        ))
+    return gaps
 
 
 def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> AuditReport:
@@ -174,6 +262,14 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
             f"For framework_alignment return only the relevant COBIT 2019 objective code from {objectives}. "
             "Use an empty string when the evidence and proposed procedure do not support a mapping. "
             "A mapping suggests review context and does not establish a compliance result."
+        )
+    program = PROGRAMS.get(focus)
+    if program:
+        core = "; ".join(item.label for item in program.core_evidence)
+        instructions += (
+            f"\nA {program.department} audit normally needs this core evidence: {core}. "
+            "In missing_information, name each core record the document does not show. "
+            "In required_evidence, name the specific records the procedure needs."
         )
     messages = [
         {"role": "system", "content": instructions},
@@ -203,6 +299,19 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
             if profile.objectives and procedure.framework_alignment not in ("", *profile.objectives):
                 raise InvalidAuditReport("A proposed procedure identifies an unsupported COBIT objective.")
             procedure.source_excerpt = lines[reference].strip()
+            # Criteria, evidence obtained and conclusions are human records, never model output.
+            procedure.criterion_source = ""
+            procedure.criterion_reference = ""
+            procedure.criterion_description = ""
+            procedure.population = ""
+            procedure.period = ""
+            procedure.selection_basis = ""
+            procedure.work_performed = ""
+            procedure.supporting_document_ids = []
+            procedure.evidence_obtained = []
+            procedure.evidence_gap = ""
+            procedure.auditor_conclusion = ""
+            procedure.decision_rationale = ""
         return AuditReport.model_validate(redact_report_values(report.model_dump()))
     except ValidationError as exc:
         raise InvalidAuditReport("The model returned an incomplete or invalid audit report.") from exc

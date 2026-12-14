@@ -1,0 +1,6 @@
+FICTIONAL RECORD | Nimbus Training Database | Privileged Access Review AR-DEMO-03
+SYNTHETIC TRAINING DATA ONLY.
+Review period: Q3 2026 (1 July to 30 September).
+Status on 2026-10-06: pending. Reviewer assigned: IT-MGR-DEMO-1. No signature or date of completion.
+The previous review, AR-DEMO-02, was signed on 2026-06-28 and covered DEMO-DBA-03 and svc_demo_app only.
+Policy: privileged access is reviewed quarterly by someone who does not hold the privilege.

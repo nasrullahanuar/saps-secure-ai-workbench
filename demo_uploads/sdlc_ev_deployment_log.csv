@@ -1,0 +1,5 @@
+record_note,release_id,change_id,build_id,release_approved_by,approved_on,deployed_by,deployed_on,rollback_rehearsed
+SYNTHETIC TRAINING DATA - PRODUCTION DEPLOYMENT LOG,,,,,,,,
+,DEMO-R14,CHG-DEMO-24,BUILD-DEMO-14,RM-DEMO-1,2026-09-19,OPS-DEMO-1,2026-09-20,no
+,DEMO-R22,CHG-DEMO-55,BUILD-DEMO-22,RM-DEMO-1,2026-10-13,OPS-DEMO-1,2026-10-14,yes
+,DEMO-R23,CHG-DEMO-57,BUILD-DEMO-23,,,DEV-DEMO-3,2026-10-20,no

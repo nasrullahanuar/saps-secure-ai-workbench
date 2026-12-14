@@ -1,0 +1,85 @@
+{% extends "user_manual.html" %}
+{% from "partials/flow_diagram.html" import flow %}
+{% block manual_heading %}Accounting Staff manual{% endblock %}
+{% block manual_scope %}You extract invoice details, reconcile invoices to the ledger and propose draft journal entries for partner review. Nothing is ever posted.{% endblock %}
+{% block start_scope %}As Accounting Staff you can only open clients assigned to you for the Accounting service line (the demo account is assigned Client B &middot; Accounting). Audit and Company Secretarial work is not visible to you.{% endblock %}
+{% block manual_nav %}<a href="#your-work">Your work</a><a href="#invoice-analysis">Invoice analysis</a><a href="#structured-checks">Structured checks</a><a href="#journal">Journal proposals</a><a href="#submit">Submit and revise</a><a href="#how-ai-works">How the AI works</a>{% endblock %}
+
+{% block role_sections %}
+<section class="card card-body" id="your-work">
+  <h2>Your accounting workflow</h2>
+  {{ flow([
+    ("Upload source records", "Upload synthetic invoices (TXT, PDF, DOCX) and invoice or ledger CSVs to your Accounting engagement."),
+    ("Analyse an invoice", "In Accounting AI, generate an invoice and receipt analysis. Check every extracted value against the source."),
+    ("Reconcile", "Run structured checks to match invoice and ledger rows and investigate any mismatch or duplicate."),
+    ("Propose a journal", "Review the proposed debit and credit classification. It stays a draft proposal."),
+    ("Submit for review", "Submit from My Drafts. A partner approves or returns it.")
+  ], "Accounting workflow diagram") }}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Accounting Staff pages">
+    <table class="data-table">
+      <thead><tr><th scope="col">Page</th><th scope="col">Use it to</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Upload</th><td>Add invoices and ledgers to your Accounting engagement.</td></tr>
+        <tr><th scope="row">Accounting AI</th><td>Extract supplier, invoice reference, date, currency, tax and total; propose a journal; run structured checks.</td></tr>
+        <tr><th scope="row">Search / Chat</th><td>Ask cited questions about your engagement's records.</td></tr>
+        <tr><th scope="row">My Drafts</th><td>Check, submit and revise your reports.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card card-body" id="invoice-analysis">
+  <h2>Extract invoice details</h2>
+  <ol>
+    <li>Open <strong>Accounting AI</strong>, choose your engagement and the invoice document, and generate the analysis.</li>
+    <li>Compare the supplier, invoice number, date, currency, tax amount and total with the invoice. Correct the record in your working papers if anything differs.</li>
+    <li>Confirm the tax treatment and the period. The AI extraction is a draft, not an approved entry.</li>
+  </ol>
+  <p>Sample to practise with: <code>demo_uploads/accounting_invoice.txt</code>.</p>
+</section>
+
+<section class="card card-body" id="structured-checks">
+  <h2>Run structured checks (invoice to ledger)</h2>
+  <p>Select an invoice CSV and a ledger CSV from the same engagement and choose <strong>Run structured checks</strong>. The server matches rows by supplier, invoice number and currency using fixed rules, then lists matches, amount differences, unmatched rows and possible duplicates. No model is used for this check.</p>
+  <p>For each mismatch, find the cause: a timing difference, a keying error, a missing invoice or a duplicate posting. Samples: <code>accounting_invoices.csv</code> and <code>accounting_ledger.csv</code>.</p>
+</section>
+
+<section class="card card-body" id="journal">
+  <h2>Review a proposed journal classification</h2>
+  <p>The server checks that proposed debits equal credits and that each line cites a source line. You check that the account classification, recognition and measurement fit the client's framework (MFRS or MPERS from the Malaysian Accounting Standards Board) and period. The journal is never posted by the workbench.</p>
+</section>
+
+<section class="card card-body" id="submit">
+  <h2>Submit and revise</h2>
+  <p>In <strong>My Drafts</strong>, check the content and citations, then submit. Submission stores a numbered version for the partner. If the partner rejects it, read the comments, revise and resubmit. Only approved versions can be exported.</p>
+</section>
+
+<section class="card card-body" id="how-ai-works">
+  <h2>How the AI works for accounting</h2>
+  <p>Ollama runs on the host computer only. The server sends selected excerpts from your engagement to <code>{{ general_model }}</code>, wrapped as untrusted data, and checks the output's structure, citations and balancing before saving a draft. Search uses <code>{{ embedding_model }}</code> on your engagement's own vector store. Every result carries the banner <strong>AI-generated draft - not an approved entry</strong>.</p>
+</section>
+{% endblock %}
+
+{% block implementation %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="Accounting Staff system implementation">
+  <table class="data-table">
+    <thead><tr><th scope="col">Your action</th><th scope="col">What the server enforces</th><th scope="col">Where it is stored</th><th scope="col">Audit log event</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Upload a record</th><td>Accounting engagement checked first; ingestion gate redacts or blocks identifiers, bank numbers, tax IDs and secrets (including synthetic MyInvois examples) and classifies the file.</td><td><code>documents</code>; redacted text under <code>data/documents/&lt;client&gt;/accounting/</code></td><td><code>ingestion_accepted</code>, <code>ingestion_redacted</code>, <code>ingestion_blocked</code></td></tr>
+      <tr><th scope="row">Generate an analysis or journal</th><td>Role and engagement checked before retrieval; prompt gate scans the request; output must cite allowed lines and balance.</td><td><code>drafts</code>, <code>draft_citations</code></td><td><code>draft_created</code>, <code>draft_output_blocked</code></td></tr>
+      <tr><th scope="row">Submit or revise</th><td>Only the preparer; content and citations validated and versioned.</td><td><code>report_versions</code></td><td><code>draft_submitted</code>, <code>draft_revised</code></td></tr>
+      <tr><th scope="row">Export</th><td>Only an approved version.</td><td>Read only</td><td><code>draft_exported</code></td></tr>
+    </tbody>
+  </table>
+</div>
+<p>You cannot approve reports, and requests for another client or service line are denied and logged.</p>
+{% endblock %}
+
+{% block dbms_sdlc %}
+<p><strong>DBMS.</strong> Your drafts and versions are stored in the local SQLite database and change only through the application, inside locked transactions. Each change is recorded in the hash-chained audit log. Encrypted backups allow restoration.</p>
+<p><strong>SDLC.</strong> The version number on the Version page identifies the release and its tested controls. Note it when you rely on a structured check result.</p>
+{% endblock %}
+
+{% block troubleshooting_extra %}
+<dt>Structured checks show no matches</dt><dd>Both CSVs must come from the same engagement and use recognisable supplier, invoice number and currency columns.</dd>
+{% endblock %}

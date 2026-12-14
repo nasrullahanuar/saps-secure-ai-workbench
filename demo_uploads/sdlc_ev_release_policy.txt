@@ -1,0 +1,9 @@
+FICTIONAL POLICY | Training Portals | SDLC and Release Policy v2.0 approved 2026-03-01
+SYNTHETIC TRAINING DATA ONLY.
+1. Each change links to a requirement approved by the business owner before development starts.
+2. Code is reviewed and approved by a developer other than the author.
+3. Each approved requirement traces to an acceptance test with a recorded result for the release build.
+4. The business owner signs user acceptance before release approval.
+5. The release manager approves deployment. Developers must not deploy to production.
+6. Each release has a rollback plan. The rollback is rehearsed for releases that change data structures.
+7. Urgent changes follow the same steps. Approvals may be recorded within one working day after deployment, with a documented reason.

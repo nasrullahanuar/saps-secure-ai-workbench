@@ -1,0 +1,6 @@
+record_note,job_id,job_type,run_date,result,verified_by
+SYNTHETIC TRAINING DATA - BACKUP AND RESTORE LOG Q3 2026,,,,,
+,BAK-DEMO-07,full_backup,2026-09-26,success,
+,BAK-DEMO-08,full_backup,2026-09-27,success,
+,BAK-DEMO-09,full_backup,2026-09-28,success,
+,RST-DEMO-01,restore_test,2026-04-11,success,DBA-DEMO-3

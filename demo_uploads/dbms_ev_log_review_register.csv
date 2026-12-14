@@ -1,0 +1,6 @@
+record_note,week_ending,reviewed_by,reviewed_on,findings
+SYNTHETIC TRAINING DATA - DATABASE AUDIT LOG REVIEW REGISTER,,,,
+,2026-09-08,SEC-DEMO-1,2026-09-09,none
+,2026-09-15,SEC-DEMO-1,2026-09-16,none
+,2026-09-22,SEC-DEMO-1,2026-09-22,one failed DBA login burst - closed
+,2026-09-29,,,

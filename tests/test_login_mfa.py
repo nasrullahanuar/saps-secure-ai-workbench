@@ -106,16 +106,27 @@ def test_profile_manual_access_for_each_role(demo_accounts):
         assert manual.status_code == 200 and "<h1>User Manual</h1>" in manual.text
         admin = username == "demo_it_admin"
         has_audit = admin or username == "demo_audit"
-        staff = username != "demo_partner"
+        role_heading = {
+            "demo_partner": "Partner manual", "demo_audit": "Audit Staff manual",
+            "demo_accounting": "Accounting Staff manual", "demo_cosec": "Company Secretarial Staff manual",
+            "demo_it_admin": "IT Administrator manual",
+        }[username]
+        # Each role receives its own manual, never another role's manual.
+        for heading in ("Partner manual", "Audit Staff manual", "Accounting Staff manual",
+                        "Company Secretarial Staff manual", "IT Administrator manual"):
+            assert (f"<strong>{heading}</strong>" in manual.text) == (heading == role_heading), (username, heading)
         for marker, visible in (
-            ('aria-label="Report workflow diagram"', staff),
-            ('aria-label="HR leaver access audit example"', has_audit),
-            ("Models configured for this workspace", staff),
-            ("ISA 315 (Revised 2019)", has_audit),
-            ("Accounting AI and structured checks", admin or username == "demo_accounting"),
-            ("CoSec AI and Compliance Calendar", admin or username == "demo_cosec"),
-            ('id="review"', admin or username == "demo_partner"),
-            ('id="admin"', admin),
+            ('id="implementation"', True),
+            ('id="dbms-sdlc"', True),
+            ('aria-label="Human Resources audit steps"', username == "demo_audit"),
+            ('aria-label="Human Resources review steps"', username == "demo_partner"),
+            ('id="dept-sales"', username in {"demo_audit", "demo_partner"}),
+            ('id="dept-purchases"', username in {"demo_audit", "demo_partner"}),
+            ("Run structured checks", username == "demo_accounting"),
+            ('aria-label="Company Secretarial workflow diagram"', username == "demo_cosec"),
+            ('aria-label="Partner review workflow diagram"', username == "demo_partner"),
+            ('aria-label="Workbench SDLC diagram"', admin),
+            ('id="users"', admin),
         ):
             assert (marker in manual.text) == visible, (username, marker)
         assert ('href="/profile/manual/audit"' in dashboard.text) == has_audit

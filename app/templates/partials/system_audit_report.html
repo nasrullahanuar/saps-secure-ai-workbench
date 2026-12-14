@@ -1,5 +1,6 @@
 <article class="audit-report">
-  <h2>Preliminary {{ audit_profile.title if audit_profile else "system audit" }} report</h2>
+  {% set audit_program = program_for_report_type(audit_draft.draft_type) if audit_draft is defined and audit_draft else none %}
+  <h2>{% if report_is_draft %}Preliminary{% else %}Reviewed{% endif %} {{ audit_profile.title if audit_profile else "system audit" }} report</h2>
   {% if report_label %}<p>{{ report_label }}</p>{% endif %}
   {% if report_is_draft %}<p><strong>AI-generated draft</strong> · Independent approval pending.</p>{% endif %}
   <h3>Document summary</h3>
@@ -13,20 +14,26 @@
   </dl>
   <h3>Overall preliminary risk assessment</h3>
   <p><strong>{{ audit_report.overall_risk }}</strong> · {{ audit_report.overall_justification }}</p>
-  <p><strong>Verified audit findings</strong> · Pending independent audit testing.</p>
+  {% set completed_procedures = audit_report.procedures | selectattr('auditor_conclusion') | list %}
+  <p><strong>Audit conclusion status</strong> · {% if completed_procedures|length == audit_report.procedures|length %}Auditor work recorded; partner review {{ 'pending' if report_is_draft else 'approved for this version' }}.{% else %}Pending auditor testing and documentation.{% endif %}</p>
   {% if audit_profile and audit_profile.evidence_check %}
   <h3>Is the uploaded evidence enough?</h3>
-  <p><strong>Auditor assessment pending.</strong> {{ audit_profile.evidence_check }} Check each relevant assertion and resolve missing or conflicting evidence before reporting a conclusion.</p>
+  <p><strong>{{ 'Auditor assessment recorded.' if completed_procedures|length == audit_report.procedures|length else 'Auditor assessment pending.' }}</strong> {{ audit_profile.evidence_check }} Check each relevant assertion and resolve missing or conflicting evidence before reporting a conclusion.</p>
   {% endif %}
   {% if audit_report.missing_information %}
   <h3>Information to obtain</h3>
   <ul>{% for item in audit_report.missing_information %}<li>{{ item }}</li>{% endfor %}</ul>
   {% endif %}
+  {% if audit_program %}
+  <h3>{{ audit_program.department }} audit programme</h3>
+  <p>{{ audit_program.objective }} <a href="/audit/coverage#{{ audit_program.focus }}">See roles audited and the decision standard</a>.</p>
+  <p><strong>Core evidence required for a no-exception conclusion:</strong> {% for item in audit_program.core_evidence %}{{ item.label }}{% if not loop.last %}; {% endif %}{% endfor %}. Link at least {{ min_no_exception_documents }} separate evidence documents.</p>
+  {% endif %}
   <h3>Proposed audit procedures</h3>
   <div class="table-wrap" tabindex="0" role="region" aria-label="Proposed audit procedures">
     <table class="data-table">
       <thead><tr>
-        {% for column in ['Audit Area', 'Identified Risk', 'Existing Control', 'Control Weakness', 'Risk Level', 'Audit Objective', 'Audit Procedure', 'Audit Evidence', 'Recommendation'] %}
+        {% for column in ['Audit Area', 'Identified Risk', 'Existing Control', 'Control Weakness', 'Risk Level', 'Audit Objective', 'Audit Procedure', 'Audit Evidence', 'Recommendation', 'Criteria, work and conclusion'] %}
           <th scope="col">{{ column }}</th>
         {% endfor %}
       </tr></thead>
@@ -57,9 +64,86 @@
           </td>
           <td>{{ row.required_evidence }}</td>
           <td>{{ row.recommendation }}</td>
+          <td>
+            <strong>Engagement criterion</strong>
+            <p>{{ row.criterion_source or 'Not recorded' }}{% if row.criterion_reference %} · {{ row.criterion_reference }}{% endif %}</p>
+            {% if row.criterion_description %}<p>{{ row.criterion_description }}</p>{% endif %}
+            <strong>Auditor conclusion</strong>
+            <p>{{ {'no_exception': 'No exception identified', 'exception': 'Exception identified', 'insufficient_evidence': 'Insufficient evidence'}.get(row.auditor_conclusion, 'Not completed') }}</p>
+            {% if row.decision_rationale %}<p>{{ row.decision_rationale }}</p>{% endif %}
+            {% if row.population %}<p><strong>Population / period:</strong> {{ row.population }} · {{ row.period }}</p>{% endif %}
+            {% if row.work_performed %}<p><strong>Work performed:</strong> {{ row.work_performed }}</p>{% endif %}
+            {% if row.supporting_document_ids %}
+            <p><strong>Evidence records:</strong>
+              {% for document_id in row.supporting_document_ids %}
+                {% set evidence_document = audit_evidence_documents.get(document_id) if audit_evidence_documents is defined else none %}
+                {% if evidence_document %}<a href="/documents/{{ evidence_document.id }}?client_id={{ evidence_document.client_id }}&amp;service_line=audit">{{ document_labels.get(evidence_document.id, evidence_document.filename) if document_labels is defined else evidence_document.filename }}</a>{% else %}Document #{{ document_id }}{% endif %}{% if not loop.last %}, {% endif %}
+              {% endfor %}
+            </p>
+            {% endif %}
+            {% if audit_program and row.auditor_conclusion %}
+            <p><strong>Programme evidence obtained:</strong>
+              {% for item in audit_program.core_evidence + audit_program.supplementary_evidence %}{% if item.key in row.evidence_obtained %}{{ item.label }}; {% endif %}{% endfor %}
+              {% set missing_core = audit_program.core_evidence | rejectattr('key', 'in', row.evidence_obtained) | list %}
+              {% if missing_core %}<br><strong>Core evidence not obtained:</strong> {% for item in missing_core %}{{ item.label }}{% if not loop.last %}; {% endif %}{% endfor %}{% endif %}
+            </p>
+            {% endif %}
+            {% if row.evidence_gap %}<p><strong>Evidence gap:</strong> {{ row.evidence_gap }}</p>{% endif %}
+          </td>
         </tr>
         {% endfor %}
       </tbody>
     </table>
   </div>
+  {% if show_audit_evaluation and report_is_draft %}
+    <h3>Document auditor work and criteria</h3>
+    <p>For each procedure, record the applicable engagement criterion, population, period, work actually performed, evidence and conclusion. A suggested framework mapping is not itself an audit criterion.</p>
+    {% for row in audit_report.procedures %}
+    <details class="manual-disclosure">
+      <summary>Procedure {{ loop.index }} · {{ row.area }} · {{ 'Completed' if row.auditor_conclusion else 'Evaluation required' }}</summary>
+      <form method="post" action="/drafts/{{ audit_draft.id }}/audit-evaluation" class="workflow-form" hx-boost="false">
+        <input type="hidden" name="procedure_index" value="{{ loop.index0 }}">
+        <label class="field"><span>Applicable criteria source</span>
+          <select class="select" name="criterion_source" required>
+            <option value="">Choose the source that applies</option>
+            {% for source in (audit_program.accepted_criteria if audit_program else audit_criterion_sources) %}<option value="{{ source }}" {% if row.criterion_source == source %}selected{% endif %}>{{ source }}</option>{% endfor %}
+          </select>
+        </label>
+        <label class="field"><span>Exact reference and edition</span><input class="input" name="criterion_reference" minlength="3" maxlength="240" value="{{ row.criterion_reference }}" placeholder="Policy title and version, or exact standard reference" required></label>
+        <label class="field"><span>Applicable criterion</span><textarea class="input" name="criterion_description" minlength="10" maxlength="1000" required>{{ row.criterion_description }}</textarea></label>
+        <label class="field"><span>Population</span><input class="input" name="population" minlength="3" maxlength="500" value="{{ row.population }}" required></label>
+        <label class="field"><span>Period</span><input class="input" name="period" minlength="3" maxlength="200" value="{{ row.period }}" required></label>
+        <label class="field"><span>Selection basis or full-population method</span><input class="input" name="selection_basis" minlength="3" maxlength="500" value="{{ row.selection_basis }}" required></label>
+        <label class="field"><span>Work performed and result</span><textarea class="input" name="work_performed" minlength="3" maxlength="2000" required>{{ row.work_performed }}</textarea></label>
+        <label class="field"><span>Supporting evidence documents from this engagement</span>
+          <select class="select" name="supporting_document_ids" multiple size="8">
+            {% for document in audit_evidence_choices.get(audit_draft.id, []) %}<option value="{{ document.id }}" {% if document.id in row.supporting_document_ids %}selected{% endif %}>#{{ document.id }} · {{ document_labels.get(document.id, document.filename) if document_labels is defined else document.filename }}</option>{% endfor %}
+          </select>
+        </label>
+        {% if audit_program %}
+        <fieldset class="field">
+          <legend>{{ audit_program.department }} evidence obtained (core items are required for no exception)</legend>
+          {% for item in audit_program.core_evidence %}
+          <label><input type="checkbox" name="evidence_obtained" value="{{ item.key }}" {% if item.key in row.evidence_obtained %}checked{% endif %}> <strong>Core:</strong> {{ item.label }} &mdash; {{ item.purpose }}</label>
+          {% endfor %}
+          {% for item in audit_program.supplementary_evidence %}
+          <label><input type="checkbox" name="evidence_obtained" value="{{ item.key }}" {% if item.key in row.evidence_obtained %}checked{% endif %}> {{ item.label }} &mdash; {{ item.purpose }}</label>
+          {% endfor %}
+        </fieldset>
+        {% endif %}
+        <label class="field"><span>Evidence gap and follow-up (required for insufficient evidence)</span><textarea class="input" name="evidence_gap" maxlength="1000">{{ row.evidence_gap }}</textarea></label>
+        <label class="field"><span>Auditor conclusion</span>
+          <select class="select" name="auditor_conclusion" required>
+            <option value="">Choose a conclusion</option>
+            <option value="no_exception" {% if row.auditor_conclusion == 'no_exception' %}selected{% endif %}>No exception identified</option>
+            <option value="exception" {% if row.auditor_conclusion == 'exception' %}selected{% endif %}>Exception identified</option>
+            <option value="insufficient_evidence" {% if row.auditor_conclusion == 'insufficient_evidence' %}selected{% endif %}>Insufficient evidence</option>
+          </select>
+        </label>
+        <label class="field"><span>Decision rationale</span><textarea class="input" name="decision_rationale" minlength="3" maxlength="1000" required>{{ row.decision_rationale }}</textarea></label>
+        <button class="btn btn-secondary" type="submit">Save auditor evaluation</button>
+      </form>
+    </details>
+    {% endfor %}
+  {% endif %}
 </article>

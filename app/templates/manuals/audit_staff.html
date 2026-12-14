@@ -1,0 +1,86 @@
+{% extends "user_manual.html" %}
+{% from "partials/flow_diagram.html" import flow %}
+{% from "manuals/_department.html" import department_chapter, decision_standard_table %}
+{% block manual_heading %}Audit Staff manual{% endblock %}
+{% block manual_scope %}You plan, perform and document audits of HR, Sales and Purchasing, and IT audits of DBMS and SDLC, inside your assigned Audit engagement.{% endblock %}
+{% block header_actions %}<a class="btn btn-secondary" href="/profile/manual/audit">Audit Task Guide</a>{% endblock %}
+{% block start_scope %}As Audit Staff you can only open clients assigned to you for the Audit service line (the demo account is assigned Client A &middot; Audit). You cannot see Accounting or Company Secretarial work, and you cannot approve reports.{% endblock %}
+{% block manual_nav %}<a href="#your-work">Your work</a>{% for focus in department_focuses + it_focuses %}<a href="#dept-{{ focus }}">{{ audit_programs[focus].department }}</a>{% endfor %}<a href="#decision-standard">Decision standard</a><a href="#how-ai-works">How the AI works</a>{% endblock %}
+
+{% block role_sections %}
+<section class="card card-body" id="your-work">
+  <h2>Your audit workflow</h2>
+  <p>Each audit area is a focus inside your Audit engagement. HR, Sales and Purchasing are the client departments you audit. DBMS and SDLC are IT audits of the client's database and software change controls. They are not separate login roles.</p>
+  {{ flow([
+    ("Sign in", "Use your password and authenticator code."),
+    ("Upload evidence", "Upload the working paper and its evidence pack to your Audit engagement. Check each file is accepted."),
+    ("Generate procedures", "Open the working paper in System Audit AI and pick the department focus."),
+    ("Test and record", "Perform each procedure against the evidence and record criteria, work, evidence and conclusion in My Drafts."),
+    ("Submit", "Submit the completed report for an independent partner review."),
+    ("Track coverage", "Open Audit Coverage to see which departments are audited, the conclusions and open items.")
+  ], "Audit Staff workflow diagram") }}
+  <div class="table-wrap" tabindex="0" role="region" aria-label="Audit Staff pages">
+    <table class="data-table">
+      <thead><tr><th scope="col">Page</th><th scope="col">Use it to</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Upload</th><td>Add working papers and evidence to your Audit engagement. Files pass the ingestion gate first.</td></tr>
+        <tr><th scope="row">System Audit AI</th><td>Generate preliminary procedures for a working paper with the HR, Sales, Purchases, DBMS, SDLC or General focus, or draft a ledger exception risk note.</td></tr>
+        <tr><th scope="row">Search / Chat</th><td>Ask questions about your engagement's documents and get cited answers.</td></tr>
+        <tr><th scope="row">My Drafts</th><td>Record procedure evaluations, set due dates, prepare fee estimates, submit and revise reports.</td></tr>
+        <tr><th scope="row">Audit Coverage</th><td>See each department's programme, the client roles audited and what has been audited so far.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+{% for focus in department_focuses + it_focuses %}
+  {{ department_chapter(audit_programs[focus], "perform") }}
+{% endfor %}
+
+<section class="card card-body" id="decision-standard">
+  <h2>The decision standard for your conclusions</h2>
+  <p>For every procedure you must record: a criterion source accepted for that department, the exact reference and edition, the criterion, the population, the period, the selection basis, the work performed and result, the evidence obtained and linked, a conclusion and the rationale.</p>
+  {{ decision_standard_table() }}
+  <p>If a rule is not met, the server refuses to save the evaluation, explains what is missing and records the blocked attempt in the audit log. Submission and partner approval check the same rules again.</p>
+  <details class="manual-disclosure"><summary>Worked example: HR leaver EMP-DEMO-07</summary>
+    <p><strong>Criterion:</strong> Entity policy or procedure &middot; Access Management Policy v2.1, rule 1: leaver access is disabled by the end of the last working day.</p>
+    <p><strong>Population and period:</strong> all 3 leavers in the HR register, 1&ndash;30 September 2026. <strong>Selection:</strong> full population.</p>
+    <p><strong>Work performed:</strong> compared each exit date with the access listing and deactivation log. EMP-DEMO-07 is still enabled on 30 Sep, logged in on 19 Sep and has no deactivation entry or approved exception.</p>
+    <p><strong>Evidence obtained:</strong> HR register, access listing, account change log and policy (all four core items), linked as four documents. <strong>Conclusion:</strong> Exception identified. <strong>Recommendation:</strong> disable the account now, review activity after 15 Sep and add an HR-to-IT leaver notification.</p>
+  </details>
+</section>
+
+<section class="card card-body" id="how-ai-works">
+  <h2>How the AI works for your audits</h2>
+  <p>Ollama runs on the host computer only. System Audit AI sends numbered lines from one redacted working paper, wrapped as untrusted data, to the audit model <code>{{ audit_model }}</code>. The selected department focus adds that department's guidance and the list of core evidence it normally needs. The server checks that each proposed procedure cites a real line and strips any criteria, evidence or conclusions the model tries to fill in, because those are your professional judgments. Search / Chat uses <code>{{ embedding_model }}</code> to find excerpts in your engagement and <code>{{ general_model }}</code> to draft a cited answer.</p>
+  <p>Every AI output is saved as a draft labelled <strong>AI-generated draft - not audit evidence</strong>. Check each cited line against the source before relying on it.</p>
+  <p>Use <strong>Audit exception risk note</strong> for a ledger CSV. The server calculates weekend postings, round amounts and possible duplicates with fixed rules; the model writes separate notes. Trace each flag to the ledger row.</p>
+</section>
+{% endblock %}
+
+{% block implementation %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="Audit Staff system implementation">
+  <table class="data-table">
+    <thead><tr><th scope="col">Your action</th><th scope="col">What the server enforces</th><th scope="col">Where it is stored</th><th scope="col">Audit log event</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Upload evidence</th><td>Engagement assignment checked before the file is read; ingestion gate scans for NRIC, passport, bank, tax and secret patterns, redacts or blocks, and classifies the file.</td><td><code>documents</code> table; redacted text under <code>data/documents/&lt;client&gt;/audit/</code></td><td><code>ingestion_accepted</code>, <code>ingestion_redacted</code>, <code>ingestion_blocked</code>, <code>upload_denied</code></td></tr>
+      <tr><th scope="row">Generate procedures</th><td>Role, engagement and document scope rechecked before and after the background job; prompt wrapped as untrusted data; output validated against the report schema and cited lines.</td><td><code>audit_generation_jobs</code>, <code>drafts</code>, <code>draft_citations</code></td><td><code>system_audit_queued</code>, <code>draft_created</code></td></tr>
+      <tr><th scope="row">Record an evaluation</th><td>Only the preparer of an open draft; criterion source must be accepted for the department; decision standard applied; evidence documents must belong to the same engagement.</td><td>Procedure fields inside the draft's report JSON</td><td><code>audit_procedure_evaluated</code>, <code>audit_decision_rule_blocked</code></td></tr>
+      <tr><th scope="row">Submit or revise</th><td>Only the preparer; every procedure complete; scope rechecked; content and citations snapshotted as a numbered version.</td><td><code>report_versions</code></td><td><code>draft_submitted</code>, <code>draft_revised</code></td></tr>
+      <tr><th scope="row">View coverage</th><td>Audit Staff and partners only; shows only reports you can see in your engagements.</td><td>Read only</td><td><code>audit_coverage_viewed</code></td></tr>
+      <tr><th scope="row">Fee estimate and due date</th><td>Only the preparer; fee needs separate partner approval before export.</td><td><code>audit_fee_proposals</code>, <code>audit_task_reminders</code></td><td><code>audit_fee_submitted</code>, <code>audit_task_reminder_set</code></td></tr>
+    </tbody>
+  </table>
+</div>
+<p>You cannot approve any report, including your own. Attempts to open another client's documents or another service line are denied and logged as <code>access_denied</code> or <code>draft_access_denied</code>.</p>
+{% endblock %}
+
+{% block dbms_sdlc %}
+<p><strong>DBMS.</strong> Your work is stored in a local SQLite database through the application only; you never access it directly. Each change runs in a single transaction that takes a write lock first, so two people cannot change the same report at once. Every action you take is written to the append-only, hash-chained <code>audit_log</code> table, which an IT administrator can verify for tampering. This is the same control you test in a client's DBMS audit: approved access, logged activity and recoverable data.</p>
+<p><strong>SDLC.</strong> The app version in the footer and on the Version page identifies the release you used. Record it with your working papers. Each release is tested with the automated test suite and recorded in the release history before deployment, the same change-control trail you test in a client's SDLC audit.</p>
+{% endblock %}
+
+{% block troubleshooting_extra %}
+<dt>The evaluation will not save</dt><dd>Read the message: it names the missing item, such as a core evidence item, a second evidence document or a criterion source that does not fit the department. Choose Insufficient evidence if a core record is missing.</dd>
+<dt>Generation failed or is slow</dt><dd>The local model may be busy or stopped. Wait and retry, or ask IT to check System Health.</dd>
+{% endblock %}

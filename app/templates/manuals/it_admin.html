@@ -1,0 +1,127 @@
+{% extends "user_manual.html" %}
+{% from "partials/flow_diagram.html" import flow %}
+{% block manual_heading %}IT Administrator manual{% endblock %}
+{% block manual_scope %}You manage accounts, monitor system health and logs, verify the audit chain, run backups and execute authorized deletions. You cannot read client documents, prompts or AI outputs.{% endblock %}
+{% block header_actions %}<a class="btn btn-secondary" href="/admin/system-documentation">System Documentation</a>{% endblock %}
+{% block start_scope %}As IT Administrator you have no client engagements. Business pages (Upload, Search, AI workflows, drafts and approvals) are denied to your role, and each denial is logged.{% endblock %}
+{% block manual_nav %}<a href="#your-work">Your work</a><a href="#users">User management</a><a href="#logs">Logs and audit chain</a><a href="#health">System health</a><a href="#backups">Backup and restore</a><a href="#deletion">Secure deletion</a><a href="#separation">Separation of duties</a>{% endblock %}
+
+{% block role_sections %}
+<section class="card card-body" id="your-work">
+  <h2>Your administration duties</h2>
+  <div class="table-wrap" tabindex="0" role="region" aria-label="IT Administrator pages">
+    <table class="data-table">
+      <thead><tr><th scope="col">Page</th><th scope="col">Use it to</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">User Management</th><td>Create accounts, change roles, suspend or reactivate, and recover a lost password or authenticator.</td></tr>
+        <tr><th scope="row">System Logs</th><td>Read audit events (metadata only) and check the audit chain status.</td></tr>
+        <tr><th scope="row">System Health</th><td>Check that the local Ollama service and configured models are available.</td></tr>
+        <tr><th scope="row">Backup &amp; Recovery</th><td>Create an encrypted backup of the database, documents and vector stores.</td></tr>
+        <tr><th scope="row">Secure Deletion</th><td>Execute a client deletion that a partner has authorized.</td></tr>
+        <tr><th scope="row">System Documentation</th><td>Read the technical design, algorithms and release procedure.</td></tr>
+      </tbody>
+    </table>
+  </div>
+</section>
+
+<section class="card card-body" id="users">
+  <h2>User management</h2>
+  <ol>
+    <li>Open <strong>User Management</strong> to see every account, its role and status.</li>
+    <li>To create an account, enter a username and role. The server generates a random password and authenticator key and shows them once. Share them privately with the user.</li>
+    <li>To recover an account, choose <strong>Recover</strong> and re-enter your own password and authenticator code. A new password and authenticator key are issued, the user's sessions end and the old credentials stop working.</li>
+    <li>Suspend accounts that are no longer needed. You cannot suspend or change your own account.</li>
+  </ol>
+  <p>Engagement assignment is a partner duty, so creating an account does not give it access to any client.</p>
+</section>
+
+<section class="card card-body" id="logs">
+  <h2>Logs and audit-chain verification</h2>
+  <p>System Logs shows sign-ins, denials, ingestion decisions, query metadata, approvals, admin actions, backups, restores and deletions. Entries hold metadata only: no document text, prompts, answers or secrets.</p>
+  <p>Each row stores the hash of the previous row. To check for tampering, run on the host:</p>
+  <pre><code>.venv\Scripts\python -m scripts.verify_audit_chain</code></pre>
+  <p>Any edited, deleted or reordered row breaks the chain and the command reports where.</p>
+</section>
+
+<section class="card card-body" id="health">
+  <h2>System health</h2>
+  <p>System Health shows whether Ollama answers at <code>127.0.0.1:11434</code> (loopback) and which model tags are installed. The configured models are general <code>{{ general_model }}</code>, embeddings <code>{{ embedding_model }}</code> and audit <code>{{ audit_model }}</code>. The application refuses any other model address, and an egress guard blocks network connections outside the computer.</p>
+</section>
+
+<section class="card card-body" id="how-ai-works">
+  <h2>How the AI is configured</h2>
+  <p>Staff tasks send authorized, redacted excerpts to the local Ollama service, wrapped as untrusted data with instructions to ignore commands inside documents. The prompt gate scans requests before they reach the model, and every output is saved as a draft that needs independent approval. You manage the service and model tags; you do not see the prompts or outputs. See <a href="/admin/system-documentation#algorithms">System Documentation</a> for the algorithms.</p>
+</section>
+
+<section class="card card-body" id="backups">
+  <h2>Backup and restore</h2>
+  {{ flow([
+    ("Back up", "Choose Create backup. The database, documents and vector stores are packed and encrypted with the Fernet key from the private .env file."),
+    ("Store the key separately", "Keep SAPS_BACKUP_KEY away from the backup files. Without it the backup cannot be read or restored."),
+    ("Restore", "Stop every server using the workspace, then run python -m scripts.restore with the backup file."),
+    ("Verify", "Run the audit-chain verification and sign in to check that engagement isolation still holds.")
+  ], "Backup and restore diagram") }}
+</section>
+
+<section class="card card-body" id="deletion">
+  <h2>Secure client deletion</h2>
+  <p>A partner authorizes deletion of one client. You review the request in <strong>Secure Deletion</strong> and confirm. The server removes that client's documents, vector stores and drafts and writes a deletion certificate (file hashes, not contents) to the audit log. You cannot execute a deletion you authorized yourself.</p>
+</section>
+
+<section class="card card-body" id="separation">
+  <h2>Separation of duties for IT administration</h2>
+  <ul>
+    <li>You cannot open client documents, search engagements, run AI workflows, or read drafts, prompts or outputs. Tests check this separation.</li>
+    <li>You cannot assign engagements or approve reports; partners do that.</li>
+    <li>Your own actions are logged and appear in the same tamper-evident chain.</li>
+  </ul>
+</section>
+{% endblock %}
+
+{% block implementation %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="IT Administrator system implementation">
+  <table class="data-table">
+    <thead><tr><th scope="col">Your action</th><th scope="col">What the server enforces</th><th scope="col">Where it is stored</th><th scope="col">Audit log event</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Manage accounts</th><td>IT role only; re-authentication for recovery; Argon2 password hashes; random generated credentials; no changes to your own account.</td><td><code>users</code>, <code>account_session_states</code></td><td><code>user_created</code>, <code>user_role_changed</code>, <code>user_status_changed</code>, <code>account_recovered</code></td></tr>
+      <tr><th scope="row">View logs</th><td>Metadata only; chain verified on display.</td><td><code>audit_log</code> (append-only)</td><td><code>admin_system_logs_viewed</code></td></tr>
+      <tr><th scope="row">Back up</th><td>Fernet encryption with a key kept outside the backup.</td><td><code>backups/</code></td><td><code>backup_created</code>, <code>backup_restored</code>, <code>backup_failed</code></td></tr>
+      <tr><th scope="row">Execute deletion</th><td>Needs a partner's authorization and a different executor; certificate recorded.</td><td><code>deletion_requests</code></td><td><code>client_deletion_started</code>, <code>client_data_deleted</code></td></tr>
+      <tr><th scope="row">Open a business page</th><td>Denied for the IT role.</td><td>None</td><td><code>access_denied</code></td></tr>
+    </tbody>
+  </table>
+</div>
+{% endblock %}
+
+{% block dbms_sdlc %}
+<h3>Database management (DBMS)</h3>
+<div class="table-wrap" tabindex="0" role="region" aria-label="Workbench DBMS controls">
+  <table class="data-table">
+    <thead><tr><th scope="col">Control</th><th scope="col">How the workbench implements it</th></tr></thead>
+    <tbody>
+      <tr><th scope="row">Database and schema</th><td>Local SQLite file defined by <code>SAPS_DATABASE_URL</code>. Tables are defined in <code>app/models.py</code>: users, clients, engagements, independence_reviews, documents, drafts, draft_citations, report_versions, approvals, report_review_versions, audit_fee_proposals, audit_task_reminders, audit_generation_jobs, compliance_tasks, deletion_requests and audit_log.</td></tr>
+      <tr><th scope="row">Access to data</th><td>Users never connect to the database. Every read and write goes through server routes that check role and engagement first.</td></tr>
+      <tr><th scope="row">Integrity and concurrency</th><td>Foreign keys link records; each change runs in one transaction; writes take SQLite's write lock (<code>BEGIN IMMEDIATE</code>) before checking state, so two users cannot overwrite each other.</td></tr>
+      <tr><th scope="row">Logging</th><td>The <code>audit_log</code> table is append-only and SHA-256 hash-chained; updates and deletes of log rows are refused.</td></tr>
+      <tr><th scope="row">Schema changes</th><td>Controlled migration scripts in <code>scripts/migrate_*.py</code> add tables to an existing database and verify the audit chain.</td></tr>
+      <tr><th scope="row">Backup and recovery</th><td>Encrypted backups and a restore script with verification.</td></tr>
+      <tr><th scope="row">Data segregation</th><td>Vector stores are physically separated under <code>data/vectors/&lt;client&gt;/&lt;service line&gt;/</code> and searched with a metadata filter as well.</td></tr>
+    </tbody>
+  </table>
+</div>
+<h3>Software development life cycle (SDLC)</h3>
+{{ flow([
+  ("Requirements", "Changes start from the assignment requirements and hard rules in CLAUDE.md and AGENTS.md."),
+  ("Design and build", "Code changes are made in small phases in a Git repository."),
+  ("Test", "Run .venv\\Scripts\\python -m pytest and python -m scripts.run_acceptance for the T1-T8 acceptance evidence."),
+  ("Release record", "Increase the version in pyproject.toml and add an entry to app/releases.toml. python -m scripts.check_release fails if code changed without a version, release note or manual update."),
+  ("Deploy", "Commit, restart the server with SAPS_BUILD_REVISION set to the commit, and verify sign-in, manuals and the version page."),
+  ("Operate and review", "Monitor System Health and logs, back up, and verify the audit chain.")
+], "Workbench SDLC diagram") }}
+<p>The Version page shows the running version, the deployed commit and every release with its changes.</p>
+{% endblock %}
+
+{% block troubleshooting_extra %}
+<dt>Ollama shows as unavailable</dt><dd>Start <code>ollama serve</code> on the host and check that the configured models are installed with <code>ollama list</code>.</dd>
+<dt>The tunnel link stopped working</dt><dd>Restart the tunnel to loopback port 18190, set the new hostname in the deployment configuration and restart the server.</dd>
+{% endblock %}

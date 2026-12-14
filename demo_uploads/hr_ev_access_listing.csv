@@ -1,0 +1,9 @@
+record_note,user_id,system,access_role,status,created_on,last_login
+SYNTHETIC TRAINING DATA - ACCESS SNAPSHOT 2026-09-30,,,,,,
+,EMP-DEMO-07,Payroll,payroll_processor,enabled,2024-03-11,2026-09-19
+,EMP-DEMO-08,CRM,sales_user,disabled,2023-07-02,2026-09-10
+,EMP-DEMO-09,ERP,purchasing_officer,disabled,2025-01-15,2026-09-22
+,EMP-DEMO-12,Payroll,payroll_processor,enabled,2022-05-30,2026-09-29
+,EMP-DEMO-12,CRM,sales_user,enabled,2022-05-30,2026-09-07
+,EMP-DEMO-21,ERP,ap_clerk,enabled,2026-09-02,2026-09-29
+,EMP-DEMO-22,Payroll,payroll_approver,enabled,2026-09-26,2026-09-29
