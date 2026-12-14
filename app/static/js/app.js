@@ -205,9 +205,13 @@
     const history = [];
     if (!toggle || !panel || !form || !input || !messages || !status || !send) return;
 
+    const disclosure = widget instanceof HTMLDetailsElement;
     const setOpen = (open) => {
-      panel.hidden = !open;
-      toggle.setAttribute("aria-expanded", String(open));
+      if (disclosure) widget.open = open;
+      else {
+        panel.hidden = !open;
+        toggle.setAttribute("aria-expanded", String(open));
+      }
       if (open) input.focus();
     };
     const appendMessage = (role, content, sources = []) => {
@@ -231,7 +235,13 @@
       messages.appendChild(group);
       messages.scrollTop = messages.scrollHeight;
     };
-    toggle.addEventListener("click", () => setOpen(panel.hidden));
+    if (disclosure) {
+      widget.addEventListener("toggle", () => {
+        if (widget.open) input.focus();
+      });
+    } else {
+      toggle.addEventListener("click", () => setOpen(panel.hidden));
+    }
     if (close) close.addEventListener("click", () => setOpen(false));
     form.addEventListener("submit", async (event) => {
       event.preventDefault();

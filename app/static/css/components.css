@@ -194,6 +194,8 @@
 .reminder-summary { margin-bottom: var(--space-5); border-color: #e5a52a; }
 .app-help-widget { position: fixed; z-index: 30; right: 24px; bottom: 22px; width: min(390px, calc(100vw - 32px)); font-size: 13px; }
 .app-help-launcher { display: block; margin-left: auto; padding: 11px 18px; border: 0; border-radius: 999px; background: var(--teal-700); color: #fff; font-weight: 750; box-shadow: var(--shadow-md); cursor: pointer; }
+.app-help-launcher { list-style: none; }
+.app-help-launcher::-webkit-details-marker { display: none; }
 .app-help-panel { margin-bottom: 10px; overflow: hidden; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); color: var(--text); box-shadow: var(--shadow-md); }
 .app-help-header { display: flex; align-items: center; justify-content: space-between; padding: 12px 14px; border-bottom: 1px solid var(--border); }
 .app-help-header span { display: block; margin-top: 2px; color: var(--text-muted); font-size: 11px; }

@@ -53,7 +53,7 @@
 
   <section class="card card-body" id="app-help">
     <h2>Ask the workbench app-help assistant</h2>
-    <p>Select <strong>Ask app help</strong> at the bottom of a signed-in page. Ask about navigation, workflows, approvals or how to use a feature. Ask a follow-up in the same chat, and use the manual links under an answer to read more.</p>
+    <p>Select <strong>Ask app help</strong> at the bottom of a signed-in page to open the chat. The launcher is a built-in disclosure control and opens even if the page's chat script has not loaded. Ask about navigation, workflows, approvals or how to use a feature. Ask a follow-up in the same chat, and use the manual links under an answer to read more.</p>
     {{ flow([
       ("Ask about the app", "Type a short how-to question. The assistant receives the rendered User Manual for your role; Audit Staff also receive the Audit Task Guide, and IT administrators receive System Documentation."),
       ("Find manual guidance", "The workbench selects relevant passages from those manuals and asks the configured local Ollama model to answer from those passages."),

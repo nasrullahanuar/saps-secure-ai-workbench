@@ -74,6 +74,9 @@ def test_app_help_uses_role_manuals_and_rejects_sensitive_questions(tmp_path):
         "username": "demo_audit", "password": audit_password,
         "totp_code": pyotp.TOTP(audit_secret).now(),
     }, follow_redirects=False).status_code == 303
+    workspace = audit_browser.get("/dashboard")
+    assert '<details class="app-help-widget" data-app-help>' in workspace.text
+    assert '<summary class="app-help-launcher" data-help-toggle' in workspace.text
     reply = audit_browser.post("/help/chat", json={"question": "How do I set an audit task reminder?"})
     assert reply.status_code == 200
     assert reply.json()["sources"] == [{"label": "Audit Task Guide", "url": "/profile/manual/audit"}]

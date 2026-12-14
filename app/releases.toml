@@ -1,4 +1,14 @@
 [[releases]]
+version = "0.6.12"
+date = 2026-12-14
+title = "Make the app-help launcher dependable"
+changes = [
+  "Use native disclosure behavior to open and close the app-help panel without relying on JavaScript for the launcher.",
+  "Keep the interactive local chat, role-scoped manual answers and source links when JavaScript is available.",
+  "Document the launcher behavior and add a rendered-workspace regression check.",
+]
+
+[[releases]]
 version = "0.6.11"
 date = 2026-12-14
 title = "Keep earlier audit drafts readable"
