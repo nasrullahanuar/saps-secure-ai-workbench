@@ -1,6 +1,7 @@
 """Exercise authorized upload, extraction, model input, report and failure paths."""
 
 from io import BytesIO
+import copy
 import json
 import os
 import re
@@ -16,7 +17,7 @@ from openpyxl import Workbook
 from app.auth import hash_password
 from app.audit_fees import calculate_audit_fee
 from app.database import initialize_database
-from app.models import Engagement, User
+from app.models import Draft, Engagement, User
 from test_ingestion_gate import make_client
 
 
@@ -231,6 +232,26 @@ def test_audit_and_ingestion_errors(tmp_path):
     assert ungrounded_job
     assert client.get(f"/audit-jobs/{ungrounded_job[1]}").json()["status"] == "failed"
     assert "incomplete or ungrounded" in client.get(f"/audit-jobs/{ungrounded_job[1]}").json()["error"]
+
+
+def test_draft_register_opens_legacy_audit_reports_after_generation_limits_change(tmp_path):
+    model = RecordingModel()
+    browser, db_url, client_id, _ = make_client(tmp_path, model)
+    result = browser.post(audit_url(browser, client_id, "txt"))
+    _, draft_id = generated_draft(browser, result)
+    factory = initialize_database(db_url)
+    with factory.begin() as session:
+        draft = session.get(Draft, draft_id)
+        legacy = json.loads(draft.content)
+        procedure = legacy["procedures"][0]
+        procedure["identified_risk"] = "Prior version detail " + ("x" * 300)
+        procedure["steps"] = ["step one", "step two", "step three", "step four"]
+        legacy["procedures"] = [copy.deepcopy(procedure) for _ in range(3)]
+        draft.content = json.dumps(legacy)
+    register = browser.get("/drafts")
+    assert register.status_code == 200, register.text
+    assert f"Draft #{draft_id}" in register.text
+    assert "Prior version detail" in register.text
 
 
 def test_scanned_pdf_uses_ocr_and_explains_missing_ocr(tmp_path, monkeypatch):

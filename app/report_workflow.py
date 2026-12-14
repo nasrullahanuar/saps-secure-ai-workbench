@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.models import Document, Draft, DraftCitation, ReportVersion, utc_now
 from app.retrieval import SourceChunk
 from app.scanner import scan_text
-from app.system_audit import AuditReport, redact_report_values
+from app.system_audit import StoredAuditReport, redact_report_values
 from app.workflow_policy import cited_references, valid_cited_claim_lines
 
 REVIEWABLE = ("submitted", "under_review")
@@ -33,11 +33,11 @@ def validate_report(content: str, structured: bool, citations: list[DraftCitatio
     if not citations or not content.strip():
         raise ValueError("A report must contain text and cite supporting documents from its engagement.")
     if structured:
-        report = AuditReport.model_validate_json(content)
+        report = StoredAuditReport.model_validate_json(content)
         excerpts = {citation.source_excerpt for citation in citations}
         if any(procedure.source_excerpt not in excerpts for procedure in report.procedures):
             raise ValueError("Every audit procedure must use a source excerpt already linked to the report.")
-        return AuditReport.model_validate(redact_report_values(report.model_dump())).model_dump_json()
+        return StoredAuditReport.model_validate(redact_report_values(report.model_dump())).model_dump_json()
 
     clean = scan_text(content).redacted_text.strip()
     sources = tuple(SourceChunk(citation.chunk_id, citation.document_id, "", citation.source_excerpt, "", False)
@@ -63,7 +63,7 @@ def transition(session: Session, draft: Draft, status: str, *, content: str | No
 def snapshot(draft_id: int, number: int, content: str, citations: list[DraftCitation],
              structured: bool) -> ReportVersion:
     references = cited_references(content)
-    excerpts = ({procedure.source_excerpt for procedure in AuditReport.model_validate_json(content).procedures}
+    excerpts = ({procedure.source_excerpt for procedure in StoredAuditReport.model_validate_json(content).procedures}
                 if structured else set())
     return ReportVersion(
         draft_id=draft_id,

@@ -1,4 +1,14 @@
 [[releases]]
+version = "0.6.9"
+date = 2026-12-14
+title = "Keep earlier audit drafts readable"
+changes = [
+  "Separate compact AI generation limits from the stored-report schema so older audit drafts remain readable.",
+  "Preserve access to historical drafts in the draft register, partner review and export workflows.",
+  "Document the backward-compatible report handling and add a regression check for older multi-procedure drafts.",
+]
+
+[[releases]]
 version = "0.6.8"
 date = 2026-12-13
 title = "Faster, grounded audit procedures"

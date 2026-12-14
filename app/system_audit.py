@@ -115,6 +115,46 @@ class AuditReport(BaseModel):
     procedures: list[AuditProcedure] = Field(min_length=1, max_length=1)
 
 
+StoredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
+
+
+class StoredAuditProcedure(BaseModel):
+    """Read schema kept wider than generation limits so earlier drafts remain usable."""
+
+    area: StoredText
+    identified_risk: StoredText
+    documented_observation: StoredText
+    source_excerpt: StoredText
+    existing_control: StoredText
+    control_weakness: StoredText
+    risk_level: RiskLevel
+    impact: StoredText
+    likelihood: StoredText
+    risk_justification: StoredText
+    objective: StoredText
+    steps: list[StoredText] = Field(min_length=2, max_length=12)
+    technique: StoredText
+    required_evidence: StoredText
+    expected_condition: StoredText
+    recommendation: StoredText
+    framework_alignment: str
+
+
+class StoredAuditReport(BaseModel):
+    """Persisted report schema accepting older generated report sizes."""
+
+    summary: StoredText
+    purpose_and_scope: StoredText
+    processes_and_systems: StoredText
+    administrative_controls: StoredText
+    physical_controls: StoredText
+    technical_controls: StoredText
+    overall_risk: RiskLevel
+    overall_justification: StoredText
+    missing_information: list[StoredText] = Field(max_length=32)
+    procedures: list[StoredAuditProcedure] = Field(min_length=1, max_length=32)
+
+
 class InvalidAuditReport(Exception):
     pass
 
@@ -161,7 +201,7 @@ def redact_report_values(value):
     return {key: redact_report_values(item) for key, item in value.items()}
 
 
-def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> AuditReport:
+def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> StoredAuditReport:
     lines = {f"L{number}": line for number, line in enumerate(content.splitlines(), 1) if line.strip()}
     numbered_text = "\n".join(f"{label} {line}" for label, line in lines.items())
     source = wrap_untrusted_source("uploaded-document", numbered_text)
@@ -204,6 +244,6 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
             if profile.objectives and procedure.framework_alignment not in ("", *profile.objectives):
                 raise InvalidAuditReport("A proposed procedure identifies an unsupported COBIT objective.")
             procedure.source_excerpt = lines[reference].strip()
-        return AuditReport.model_validate(redact_report_values(report.model_dump()))
+        return StoredAuditReport.model_validate(redact_report_values(report.model_dump()))
     except ValidationError as exc:
         raise InvalidAuditReport("The model returned an incomplete or invalid audit report.") from exc
