@@ -94,6 +94,12 @@ In the server's `.env`, set `SAPS_PUBLIC_HOST` to the exact DNS hostname, `SAPS_
 
 Configure the service to start on boot. Give visitors scoped demo accounts and share their passwords and authenticator enrollment details privately. Use synthetic documents only.
 
+### Temporary free classroom URL
+
+For a short-lived classroom link from a Windows host, install `cloudflared` and run `cloudflared tunnel --url http://127.0.0.1:18190`. Keep that process running and copy its `https://<random>.trycloudflare.com` hostname. In the host's gitignored `.env`, leave `SAPS_PUBLIC_HOST` empty, set `SAPS_CLOUDFLARE_TUNNEL_HOST` to that exact hostname, and set a unique `SAPS_CLOUDFLARE_TUNNEL_PASSPHRASE` of at least 24 characters. Keep `SAPS_DEMO_MODE=false` and `MFA_REQUIRED=true`, then restart FastAPI on `127.0.0.1:18190`. Visitors first enter the tunnel passphrase (`lecturer` is the username), then sign in with an account and its authenticator code. Do not put real client data in the shared workspace.
+
+Quick Tunnel hostnames are temporary, change when the tunnel restarts, and are intended for testing rather than reliable public hosting. The app and Ollama must remain running on the host PC. Use a persistent Python server and a controlled hostname for a stable deployment.
+
 ## Local demo sign-in
 
 For a loopback classroom demonstration, enable password-only sign-in by setting both values in the gitignored `.env`.
@@ -204,7 +210,7 @@ Run `python -m scripts.generate_synthetic_data` to create the generated samples.
 
 To draft DBMS or SDLC audit procedures, open the matching working paper under **System Audit AI**, select its **Audit focus**, and choose **Generate Audit Procedures**. Verify the cited observation, perform the evidence checks, and submit the reviewed draft. These workflows use registered working papers as evidence and preserve the focus through partner approval and export.
 
-Audit procedure generation is queued so the browser does not wait on a long Ollama request. The local model returns one concise priority procedure with citations restricted to source lines. Keep the page open for its progress update; open the completed draft from **My Drafts**. If the task reports a timeout, retry with a smaller paper and ask IT to check the local Ollama model if it repeats.
+Audit procedure generation is queued so the browser does not wait on a long Ollama request. Keep the page open for its progress update; open the completed draft from **My Drafts**. If the task reports a timeout, retry with a smaller paper and ask IT to check the local Ollama model if it repeats.
 
 For purchases and sales, choose the corresponding audit focus. The draft identifies evidence to obtain by assertion. Review the extent of testing, the quality of the underlying records, and any unresolved discrepancies before concluding. [MIA ISA 330](https://mia.org.my/wp-content/uploads/2022/04/MIA_ISA_330.pdf) · [MIA ISA 500](https://mia.org.my/wp-content/uploads/2022/04/ISA_500.pdf)
 
