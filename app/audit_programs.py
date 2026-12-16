@@ -275,6 +275,7 @@ PROGRAMS: dict[str, AuditProgram] = {
             "Privileged access is approved, limited and reviewed periodically.",
             "Schema and configuration changes are approved before deployment.",
             "Database activity is logged and the logs are reviewed on schedule.",
+            "HR, sales, purchasing and stock data changes are approved, supported, made in working hours and fully traced.",
             "Backups succeed and restores are tested and documented.",
         ),
         core_evidence=(
@@ -284,10 +285,14 @@ PROGRAMS: dict[str, AuditProgram] = {
             EvidenceItem("db_change_register", "Database change register with approval and deployment times",
                          "Shows approval came before deployment."),
             EvidenceItem("log_review_register", "Audit log review register", "Shows logs were reviewed on schedule."),
-        ),
-        supplementary_evidence=(
+            EvidenceItem("data_audit_trail", "Audit trail extract for each data area in scope",
+                         "Shows who changed HR, sales, purchasing or stock data, when, and the before and after values."),
             EvidenceItem("backup_restore_log", "Backup job log and restore test record",
                          "Shows recoverability was tested."),
+        ),
+        supplementary_evidence=(
+            EvidenceItem("source_documents", "Source documents for sampled changes",
+                         "Supports a database record: HR letter, invoice, receipt, bank statement or count sheet."),
             EvidenceItem("db_security_policy", "Database security and change policy", "Provides the criteria."),
         ),
         accepted_criteria=(
@@ -308,7 +313,8 @@ PROGRAMS: dict[str, AuditProgram] = {
         evidence_pack=(
             "demo_dbms_audit.txt", "demo_dbms_change_audit.txt", "dbms_ev_privileged_accounts.csv",
             "dbms_ev_access_review.txt", "dbms_ev_change_register.csv", "dbms_ev_log_review_register.csv",
-            "dbms_ev_backup_restore_log.csv",
+            "dbms_ev_backup_restore_log.csv", "dbms_trail_hr.csv", "dbms_trail_sales.csv",
+            "dbms_trail_purchasing.csv", "dbms_trail_stock.csv",
         ),
         expected_findings=(
             "DEMO-DBA-07 holds db_owner with no approval reference and the Q3 access review AR-DEMO-03 is still pending (exception).",
@@ -318,6 +324,10 @@ PROGRAMS: dict[str, AuditProgram] = {
             "CHG-DEMO-43 was approved and deployed by DEMO-DBA-07 (exception: self-approval). CHG-DEMO-12 was approved before deployment (no exception).",
             "No log review is recorded for the week ending 29 Sep (exception: log review).",
             "The last restore test was on 11 Apr; none in Q3 although policy requires one each quarter (exception: recoverability).",
+            "HR trail: EMP-DEMO-12 raised their own allowance at 21:40 and approved it; leaver EMP-DEMO-20 had payment details changed by direct SQL on a Saturday; event 1007 is missing and the EMP-DEMO-15 salary starts from an unlogged value (exceptions).",
+            "Sales trail: INV-DEMO-101 was reduced by MYR 500 after posting, INV-DEMO-104 was deleted by direct SQL and INV-DEMO-103 is missing (exceptions).",
+            "Purchasing trail: two laptop orders one day apart total MYR 6,300, above the MYR 5,000 limit; the valuation specialist is also an audit client, was invoiced above the order with no acceptance; a supplier was paid 1 day after a self-approved payment-detail change (exceptions).",
+            "Stock trail: ITEM-DEMO-2 went negative, ITEM-DEMO-1 was written down 30 percent on a Saturday with no count sheet, and the ITEM-DEMO-3 receipt of 20 raised stock by 30 (exceptions).",
         ),
     ),
     "sdlc": AuditProgram(

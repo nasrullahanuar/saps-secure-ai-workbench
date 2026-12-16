@@ -152,6 +152,7 @@ class AuditProcedure(BaseModel):
 
 
 class AuditReport(BaseModel):
+    rule_based: bool = False  # True only for the fixed-rule tests in dbms_tests.py; never set by the model.
     summary: Text
     purpose_and_scope: Text
     processes_and_systems: Text
@@ -276,6 +277,7 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
         {"role": "user", "content": source},
     ]
     schema = AuditReport.model_json_schema()
+    schema["properties"].pop("rule_based")
     reference_schema = {
         "type": "string", "description": "Identifier of the supporting document line"
     }
@@ -292,6 +294,7 @@ def analyze_document(ollama, content: str, *, focus: AuditFocus = "general") -> 
     response = ollama.structured_chat(messages, schema)
     try:
         report = AuditReport.model_validate_json(response)
+        report.rule_based = False
         for procedure in report.procedures:
             reference = procedure.source_excerpt
             if reference not in lines:

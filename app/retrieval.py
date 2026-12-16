@@ -12,7 +12,7 @@ from sqlalchemy.orm import Session
 from app.ledger_checks import ledger_exceptions
 from app.database import begin_write
 from app.models import AuditLog, Client, Document, Draft, DraftCitation, User
-from app.permissions import SERVICE_LINES, STAFF_ROLES, assigned_client, staff_report
+from app.permissions import SERVICE_LINES, STAFF_ROLES, STAFF_SERVICE, assigned_client, staff_report
 from app.prompt_security import SYSTEM_PROMPT, contains_instruction_like_text, wrap_untrusted_source
 from app.scanner import scan_text
 
@@ -118,11 +118,11 @@ class RetrievalService:
             Document.ingestion_status.in_(("accepted", "redacted")),
         ).order_by(Document.id)).all()
 
-    def structured_csv_sources(self, session: Session, user_id: int, client_id: int) -> list[tuple[int, str, str, str]]:
-        service_line = "accounting"
+    def structured_csv_sources(self, session: Session, user_id: int, client_id: int,
+                               service_line: str = "accounting") -> list[tuple[int, str, str, str]]:
         self.authorize(session, user_id, client_id, service_line)
-        if session.get(User, user_id).role != "accounting_staff":
-            self._deny(session, user_id, client_id, service_line, "accounting_staff_required")
+        if STAFF_SERVICE.get(session.get(User, user_id).role) != service_line:
+            self._deny(session, user_id, client_id, service_line, f"{service_line}_staff_required")
         storage_root = (self.data_dir / "documents").resolve()
         sources = []
         for document in self._authorized_documents(session, user_id, client_id, service_line):
@@ -134,7 +134,7 @@ class RetrievalService:
             try:
                 text = path.read_text(encoding="utf-8-sig")
             except (OSError, UnicodeDecodeError) as exc:
-                raise ValueError("An authorized accounting CSV could not be read. Check the document before reconciling.") from exc
+                raise ValueError("An authorized CSV could not be read. Check the document and try again.") from exc
             sources.append((document.id, document.filename, document.classification, scan_text(text).redacted_text))
         return sources
 

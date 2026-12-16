@@ -1,0 +1,152 @@
+{% extends "base.html" %}
+{% from "partials/flow_diagram.html" import flow %}
+{% block document_title %}DBMS Audit | SAPS Secure AI Workbench{% endblock %}
+{% block body_class %}manual-page{% endblock %}
+{% block topbar_title %}Audit / DBMS audit{% endblock %}
+{% macro table(label, headings, rows) %}
+<div class="table-wrap" tabindex="0" role="region" aria-label="{{ label }}">
+  <table class="data-table">
+    <thead><tr>{% for heading in headings %}<th scope="col">{{ heading }}</th>{% endfor %}</tr></thead>
+    <tbody>{% for row in rows %}<tr>{% for cell in row %}{% if loop.first %}<th scope="row">{{ cell }}</th>{% else %}<td>{{ cell }}</td>{% endif %}{% endfor %}</tr>{% endfor %}</tbody>
+  </table>
+</div>
+{% endmacro %}
+{% block content %}
+<div class="manual">
+  <header class="page-heading"><div>
+    <h1>DBMS Audit</h1>
+    <p>A DBMS audit checks whether the data in a database can be trusted: who can change it, what changed and when, whether it is correct, and whether it can be recovered.</p>
+  </div></header>
+
+  <nav class="manual-nav" aria-label="DBMS audit sections">
+    {% if user.role == 'audit_staff' %}<a href="#run-tests">Run tests</a>{% endif %}
+    <a href="#topics">Topic map</a><a href="#main-areas">Five main areas</a>
+    {% for area in guide.DATA_AREAS %}<a href="#area-{{ area.key }}">{{ area.title }}</a>{% endfor %}
+    <a href="#backup-recovery">Backup and recovery</a><a href="#techniques">Techniques and risks</a><a href="#flow">Audit flow</a><a href="#engagement">Client presentation</a><a href="#request-list">Request list</a>
+    <a href="#comparison">DBMS and financial audit</a><a href="#caats">CAATs</a><a href="#sdlc">SDLC audit</a><a href="#dummy-data">Dummy data</a>
+  </nav>
+
+  {% if error %}<div class="alert alert-error page-alert" role="alert">{{ error }}</div>{% endif %}
+
+  {% if user.role == 'audit_staff' %}
+  <section class="card card-body" id="run-tests">
+    <h2>Run database tests</h2>
+    <p>Choose an uploaded evidence file. Fixed rules check every row, then save the result as a draft DBMS report. A flag is something to follow up, not a finding.</p>
+    {% if evidence %}
+    <form method="post" action="/audit/dbms/run" class="workflow-form" hx-boost="false">
+      <label class="field"><span>Evidence file</span><select class="select" name="evidence" required>
+        {% for item in evidence %}<option value="{{ item.client_id }}:{{ item.document_id }}" {% if selected == item.client_id ~ ':' ~ item.document_id %}selected{% endif %}>{{ item.label }} &middot; {{ item.client_name }} &middot; document {{ item.document_id }}</option>{% endfor %}
+      </select></label>
+      <label class="field"><span>Office hours start</span><input class="input" type="time" name="office_start" value="{{ office_start }}" required></label>
+      <label class="field"><span>Office hours end</span><input class="input" type="time" name="office_end" value="{{ office_end }}" required></label>
+      <button class="btn btn-primary" type="submit" data-submit-button><span class="spinner" aria-hidden="true"></span>Run tests and save draft</button>
+    </form>
+    <p>Office hours apply to audit trail files, Monday to Friday. Enter the client's approved hours. Check public holidays, overtime and a different weekend by hand.</p>
+    {% else %}
+    <p>No database evidence file was found in your assigned Audit engagement. Download a sample below, then <a href="/documents/upload">upload it</a>.</p>
+    {% endif %}
+    <p><strong>Sample files:</strong> {% for filename in sample_files %}<a href="/profile/manual/audit/samples/{{ filename }}">{{ filename }}</a>{% if not loop.last %}, {% endif %}{% endfor %}</p>
+  </section>
+  {% endif %}
+
+  <section class="card card-body" id="topics">
+    <h2>Where each topic is answered</h2>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Topic map">
+      <table class="data-table">
+        <thead><tr><th scope="col">No.</th><th scope="col">Topic</th><th scope="col">Section</th></tr></thead>
+        <tbody>{% for number, topic, anchor in guide.TOPIC_MAP %}<tr><th scope="row">{{ number }}</th><td>{{ topic }}</td><td><a href="#{{ anchor }}">Go to section</a></td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  </section>
+
+  <section class="card card-body" id="main-areas">
+    <h2>Five main areas of a DBMS audit</h2>
+    <p>Apply all five areas to each type of data below.</p>
+    {{ table("Main DBMS audit areas", ["Area", "Question", "Evidence required", "How it is tested"], guide.MAIN_AREAS) }}
+  </section>
+
+  {% for area in guide.DATA_AREAS %}
+  <section class="card card-body" id="area-{{ area.key }}">
+    <h2>{{ area.title }}</h2>
+    <p>{{ area.meaning }}</p>
+    <p><strong>Data held:</strong> {{ area.data_held }}</p>
+    <h3>What is examined</h3>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="{{ area.title }} sub-activities">
+      <table class="data-table">
+        <thead><tr><th scope="col">Sub-activity</th><th scope="col">Information required</th><th scope="col">Risk</th><th scope="col">Procedure and technique</th><th scope="col">Outcome</th></tr></thead>
+        <tbody>{% for item in area.activities %}<tr><th scope="row">{{ item.name }}</th><td>{{ item.sources }}</td><td>{{ item.risk }}</td><td>{{ item.procedure }}</td><td>{{ item.outcome }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    <h3>How far the app can test it</h3>
+    <p>{{ area.extent }}</p>
+    <details class="manual-disclosure"><summary>Automated tests for {{ area.title }}</summary>
+      <ul>{% for test in trail_tests + module_tests[area.key] %}<li><strong>{{ test[1] }}.</strong> Pass condition: {{ test[5] }}</li>{% endfor %}</ul>
+    </details>
+  </section>
+  {% endfor %}
+
+  <section class="card card-body" id="backup-recovery">
+    <h2>Backup and recovery</h2>
+    <p>Backups protect every data area above. The audit asks whether data is backed up, protected, and can actually be restored within the agreed time and data-loss targets.</p>
+    <div class="table-wrap" tabindex="0" role="region" aria-label="Backup and recovery sub-activities">
+      <table class="data-table">
+        <thead><tr><th scope="col">Sub-activity</th><th scope="col">Information required</th><th scope="col">Risk</th><th scope="col">Procedure and technique</th><th scope="col">Outcome</th></tr></thead>
+        <tbody>{% for item in guide.BACKUP_RECOVERY %}<tr><th scope="row">{{ item.name }}</th><td>{{ item.sources }}</td><td>{{ item.risk }}</td><td>{{ item.procedure }}</td><td>{{ item.outcome }}</td></tr>{% endfor %}</tbody>
+      </table>
+    </div>
+    <h3>How far the app can test it</h3>
+    <p>Upload a backup and restore log (sample: dbms_ev_backup_restore_log.csv). The app tests job dates and restore frequency. Encryption, off-site copies and the recovery plan are inspected by the auditor.</p>
+    <details class="manual-disclosure"><summary>Automated tests for backup and recovery</summary>
+      <ul>{% for test in backup_tests %}<li><strong>{{ test[1] }}.</strong> Pass condition: {{ test[5] }}</li>{% endfor %}</ul>
+    </details>
+  </section>
+
+  <section class="card card-body" id="techniques">
+    <h2>Techniques and the risks they answer</h2>
+    {{ table("Audit techniques", ["Technique", "Risk it answers", "Where it is used"], guide.TECHNIQUES) }}
+  </section>
+
+  <section class="card card-body" id="flow">
+    <h2>Audit flow</h2>
+    {{ flow(guide.AUDIT_FLOW, "DBMS audit flow") }}
+    <h3>Is the evidence enough?</h3>
+    <p>Evidence is enough when the file covers the whole period, its row count and total agree to the source, each tested record has a matching document, and any conflict is explained. If one of these is missing, conclude <strong>Insufficient evidence</strong> and request it.</p>
+  </section>
+
+  <section class="card card-body" id="engagement">
+    <h2>Present to the client and get appointed</h2>
+    <p>Example: a DBMS audit proposal for a company that uses AutoCount accounting software, or for the software provider itself. This is a class exercise. SAPS is fictional and has no link with AutoCount. Confirm the edition, modules and database engine with the client.</p>
+    {{ table("Presentation outline", ["Slide", "What to say"], guide.PRESENTATION) }}
+    <h3>Appointing the DBMS auditor</h3>
+    <ol>{% for step in guide.APPOINTMENT %}<li>{{ step }}</li>{% endfor %}</ol>
+  </section>
+
+  <section class="card card-body" id="request-list">
+    <h2>Document request list</h2>
+    <p>A financial audit matches a bank statement, invoice and receipt to the ledger. A DBMS audit uses the same documents to confirm that the database record is true, then checks who created or changed it.</p>
+    {{ table("Document request list", ["Document", "Why it is needed", "Database record to match"], guide.REQUEST_LIST) }}
+  </section>
+
+  <section class="card card-body" id="comparison">
+    <h2>DBMS audit and financial audit</h2>
+    {{ table("DBMS and financial audit comparison", ["", "DBMS audit", "Financial audit"], guide.COMPARISON) }}
+  </section>
+
+  <section class="card card-body" id="caats">
+    <h2>Computer-assisted audit techniques (CAATs)</h2>
+    {{ table("CAATs", ["Technique", "Basis", "What it does", "In this app"], guide.CAATS) }}
+  </section>
+
+  <section class="card card-body" id="sdlc">
+    <h2>SDLC audit</h2>
+    <p>SDLC means software development life cycle. An SDLC audit checks how a system is planned, built, tested and changed. A DBMS audit checks the database after it is in use. <a href="/audit/coverage#sdlc">See the SDLC audit programme</a>.</p>
+    {{ table("SDLC audit by phase", ["Phase", "Audit question", "Evidence"], guide.SDLC_PHASES) }}
+  </section>
+
+  <section class="card card-body" id="dummy-data">
+    <h2>Dummy data to evaluate</h2>
+    <p>Good dummy data includes correct records, errors and boundary values. The sample files contain only fictional records.</p>
+    {{ table("Dummy data", ["Type", "Example", "Expected result"], guide.DUMMY_DATA) }}
+  </section>
+</div>
+{% endblock %}

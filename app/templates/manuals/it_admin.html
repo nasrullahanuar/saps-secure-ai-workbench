@@ -123,5 +123,5 @@
 
 {% block troubleshooting_extra %}
 <dt>Ollama shows as unavailable</dt><dd>Start <code>ollama serve</code> on the host and check that the configured models are installed with <code>ollama list</code>.</dd>
-<dt>The tunnel link stopped working</dt><dd>Restart the tunnel to loopback port 18190, set the new hostname in the deployment configuration and restart the server.</dd>
+<dt>The tunnel link stopped working</dt><dd>On the host PC run <code>scripts\start_public_demo.ps1</code>. It starts the tunnel, updates the hostname and restarts the server. Accounts and authenticator keys stay the same; a new tunnel has a new link.</dd>
 {% endblock %}

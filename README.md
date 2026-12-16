@@ -98,6 +98,8 @@ Configure the service to start on boot. Give visitors scoped demo accounts and s
 
 For a short-lived classroom link from a Windows host, install `cloudflared` and run `cloudflared tunnel --url http://127.0.0.1:18190`. Keep that process running and copy its `https://<random>.trycloudflare.com` hostname. In the host's gitignored `.env`, leave `SAPS_PUBLIC_HOST` empty, set `SAPS_CLOUDFLARE_TUNNEL_HOST` to that exact hostname, and set a unique `SAPS_CLOUDFLARE_TUNNEL_PASSPHRASE` of at least 24 characters. Keep `SAPS_DEMO_MODE=false` and `MFA_REQUIRED=true`, then restart FastAPI on `127.0.0.1:18190`. Visitors first enter the tunnel passphrase (`lecturer` is the username), then sign in with an account and its authenticator code. Do not put real client data in the shared workspace.
 
+Once the settings exist in `data/public-demo/deployment.env`, run `powershell -ExecutionPolicy Bypass -File scripts\start_public_demo.ps1` to start the tunnel, update the hostname and restart the app. It keeps the same accounts, passwords and authenticator keys.
+
 Quick Tunnel hostnames are temporary, change when the tunnel restarts, and are intended for testing rather than reliable public hosting. The app and Ollama must remain running on the host PC. Use a persistent Python server and a controlled hostname for a stable deployment.
 
 ## Local demo sign-in
@@ -215,6 +217,12 @@ Audit procedure generation is queued so the browser does not wait on a long Olla
 For purchases and sales, choose the corresponding audit focus. The draft identifies evidence to obtain by assertion. Review the extent of testing, the quality of the underlying records, and any unresolved discrepancies before concluding. [MIA ISA 330](https://mia.org.my/wp-content/uploads/2022/04/MIA_ISA_330.pdf) · [MIA ISA 500](https://mia.org.my/wp-content/uploads/2022/04/ISA_500.pdf)
 
 For additional synthetic accounting scenarios, see [ACCOUNTING_DEMO.md](ACCOUNTING_DEMO.md).
+
+### DBMS audit of HR, sales, purchasing and stock data
+
+Open **DBMS Audit** (`/audit/dbms`, Audit Staff and partners). The page explains the five main areas (access, change, audit trail, data integrity, backup and recovery), what is examined for each type of data, the documents to request, the audit flow, a client presentation outline, and how a DBMS audit differs from a financial audit.
+
+Audit Staff can also run fixed-rule tests on an uploaded CSV. Use the samples `dbms_trail_hr.csv`, `dbms_trail_sales.csv`, `dbms_trail_purchasing.csv`, `dbms_trail_stock.csv` and the `dbms_ev_*.csv` files in `demo_uploads/`. The tests check office hours, approval, missing log entries and before/after values, plus rules for each area. The result is a draft that the auditor must evaluate and a partner must approve. The code is in `app/dbms_tests.py`; run `python -m pytest tests/test_dbms_audit.py` to check it.
 
 ### Department audit programmes and evidence packs
 

@@ -41,10 +41,10 @@
             ("/dashboard#documents", module.documents), ("/documents/upload", "Upload"),
             ("/ai/" ~ module.slug, module.title), ("/search", "Search / Chat"), ("/drafts", "My Drafts"),
           ] %}
-          {% if user.role == "audit_staff" %}{% set nav = nav + [("/audit/coverage", "Audit Coverage")] %}{% endif %}
+          {% if user.role == "audit_staff" %}{% set nav = nav + [("/audit/dbms", "DBMS Audit"), ("/audit/coverage", "Audit Coverage")] %}{% endif %}
         {% elif user.role == "partner" %}
           {% set nav = [
-            ("/approvals", "Approvals"), ("/drafts", "Approved Reports"), ("/audit/coverage", "Audit Coverage"),
+            ("/approvals", "Approvals"), ("/drafts", "Approved Reports"), ("/audit/dbms", "DBMS Audit"), ("/audit/coverage", "Audit Coverage"),
             ("/admin/engagements", "Engagements"),
             ("/admin/independence", "Independence"), ("/admin/deletion", "Deletion Requests"),
           ] %}

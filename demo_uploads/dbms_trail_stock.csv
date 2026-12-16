@@ -1,0 +1,9 @@
+record_note,event_id,module,record_id,action,field_changed,old_value,new_value,changed_at,changed_by,approved_by,document_ref,source,movement,movement_qty
+SYNTHETIC TRAINING DATA - ORCHARD STOCK AUDIT TRAIL OCT 2026,,,,,,,,,,,,,,
+,EVT-DEMO-4001,stock,ITEM-DEMO-1,UPDATE,qty_on_hand,100,150,2026-10-05 09:20,ST-DEMO-1,ST-MGR-DEMO-1,GR-DEMO-71,APP,receipt,50
+,EVT-DEMO-4002,stock,ITEM-DEMO-1,UPDATE,qty_on_hand,150,120,2026-10-06 14:10,ST-DEMO-1,ST-MGR-DEMO-1,DO-DEMO-101,APP,issue,30
+,EVT-DEMO-4003,stock,ITEM-DEMO-2,UPDATE,qty_on_hand,10,-5,2026-10-07 11:30,ST-DEMO-2,ST-MGR-DEMO-1,DO-DEMO-102,APP,issue,15
+,EVT-DEMO-4004,stock,ITEM-DEMO-1,UPDATE,qty_on_hand,120,84,2026-10-10 10:00,ST-DEMO-1,ST-DEMO-1,,APP,adjustment,36
+,EVT-DEMO-4005,stock,ITEM-DEMO-3,UPDATE,qty_on_hand,60,90,2026-10-13 15:15,ST-DEMO-2,ST-MGR-DEMO-1,GR-DEMO-72,APP,receipt,20
+,EVT-DEMO-4006,stock,ITEM-DEMO-1,UPDATE,qty_on_hand,80,70,2026-10-15 09:35,ST-DEMO-1,ST-MGR-DEMO-1,DO-DEMO-105,APP,issue,10
+,EVT-DEMO-4007,stock,ITEM-DEMO-3,UPDATE,qty_on_hand,90,88,2026-10-16 16:20,ST-DEMO-2,ST-MGR-DEMO-1,COUNT-DEMO-3,APP,adjustment,2

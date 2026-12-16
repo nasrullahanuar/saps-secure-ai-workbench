@@ -2,7 +2,7 @@
   {% set audit_program = program_for_report_type(audit_draft.draft_type) if audit_draft is defined and audit_draft else none %}
   <h2>{% if report_is_draft %}Preliminary{% else %}Reviewed{% endif %} {{ audit_profile.title if audit_profile else "system audit" }} report</h2>
   {% if report_label %}<p>{{ report_label }}</p>{% endif %}
-  {% if report_is_draft %}<p><strong>AI-generated draft</strong> · Independent approval pending.</p>{% endif %}
+  {% if report_is_draft %}<p><strong>{{ 'Rule-based draft - not audit evidence' if audit_report.rule_based else 'AI-generated draft' }}</strong> · Independent approval pending.</p>{% endif %}
   <h3>Document summary</h3>
   <p>{{ audit_report.summary }}</p>
   <dl>

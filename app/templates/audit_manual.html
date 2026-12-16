@@ -20,7 +20,7 @@
   </header>
   <nav class="manual-nav" aria-label="Audit task contents">
     <a href="#evidence-packs">Evidence packs</a><a href="#procedure-reference">Embedded procedures</a>
-    <a href="#choose-task">Choose a task</a><a href="#plan-procedures">General IT audit</a><a href="#hr-audit">HR audit</a><a href="#dbms-audit">DBMS audit</a>
+    <a href="#choose-task">Choose a task</a><a href="#plan-procedures">General IT audit</a><a href="#hr-audit">HR audit</a><a href="#dbms-audit">DBMS audit</a><a href="#dbms-tests">Database tests</a>
     <a href="#sdlc-audit">SDLC audit</a><a href="#purchases-audit">Purchases</a><a href="#sales-audit">Sales</a><a href="#risk-note">Ledger risk note</a><a href="#due-reminders">Due reminders</a><a href="#fee-estimates">Hours and fees</a><a href="#audit-review">Review and approval</a><a href="#frameworks">Standards</a>
   </nav>
 
@@ -32,6 +32,7 @@
         <tbody>
           <tr><td>Are HR joiner, mover, leaver, payroll access or personnel-data controls working?</td><td><a href="#hr-audit">HR systems and access audit</a></td><td><a href="/profile/manual/audit/samples/demo_hr_leaver_audit.txt">HR leaver working paper</a></td></tr>
           <tr><td>Are database privileges, changes, logs or recovery controlled?</td><td><a href="#dbms-audit">DBMS audit</a></td><td><a href="/profile/manual/audit/samples/demo_dbms_audit.txt">DBMS operations paper</a> or <a href="/profile/manual/audit/samples/demo_dbms_change_audit.txt">DBMS change paper</a></td></tr>
+          <tr><td>Who changed HR, sales, purchasing or stock data, when, and was it approved?</td><td><a href="#dbms-tests">Database tests</a></td><td><a href="/profile/manual/audit/samples/dbms_trail_hr.csv">HR</a>, <a href="/profile/manual/audit/samples/dbms_trail_sales.csv">sales</a>, <a href="/profile/manual/audit/samples/dbms_trail_purchasing.csv">purchasing</a> or <a href="/profile/manual/audit/samples/dbms_trail_stock.csv">stock</a> audit trail</td></tr>
           <tr><td>Can I trace a release through approval, development and testing?</td><td><a href="#sdlc-audit">SDLC audit</a></td><td><a href="/profile/manual/audit/samples/demo_sdlc_audit.txt">Release evidence paper</a> or <a href="/profile/manual/audit/samples/demo_sdlc_traceability_audit.txt">Requirements traceability paper</a></td></tr>
           <tr><td>Which ledger lines need follow-up?</td><td><a href="#risk-note">Audit exception risk note</a></td><td><a href="/profile/manual/audit/samples/demo_audit_walkthrough.csv">Ledger walkthrough CSV</a></td></tr>
           <tr><td>Were purchases received and recorded accurately in the right period?</td><td><a href="#purchases-audit">Purchases and payables audit</a></td><td><a href="/profile/manual/audit/samples/demo_purchases_audit.txt">Purchases working paper</a></td></tr>
@@ -47,6 +48,19 @@
       ("Perform and document", "Use the proposal to plan your test. Inspect the authorized evidence, record the sample and work performed, and distinguish an exception from an evidence gap."),
       ("Submit and review", "Submit the supported draft from My Drafts. The assigned partner reviews the version and records a decision.")
     ], "Audit workflow from planning through review") }}
+  </section>
+
+  <section class="card card-body" id="dbms-tests">
+    <h2>Run database tests</h2>
+    {{ flow([
+      ("Upload", "Upload one audit trail, account listing, change register, log review register or backup log as CSV to your Audit engagement."),
+      ("Run", "Open DBMS Audit, choose the file, enter the client's approved office hours and run the tests."),
+      ("Trace", "Open the draft in My Drafts. Trace each flagged line to the approved form and source document."),
+      ("Conclude", "Record the criterion, evidence, conclusion and rationale. A flag alone is not a finding, and no flag alone is not proof that a control works."),
+      ("Submit", "Submit the completed report for independent partner review.")
+    ], "Database test steps") }}
+    <p>An audit trail file covers one module and needs these columns: <code>event_id, module, record_id, action, field_changed, old_value, new_value, changed_at, changed_by, approved_by, document_ref, source</code>. Purchasing also needs <code>supplier, related_audit_client</code>; stock also needs <code>movement, movement_qty</code>. Write application changes as <code>APP</code> in the source column. The server refuses a file with missing columns.</p>
+    <p>Limits used by the tests, such as 10 percent for discounts and MYR 5,000 for orders, are training values. Use the client's approved policy in a real engagement.</p>
   </section>
 
   <section class="card card-body" id="evidence-packs">

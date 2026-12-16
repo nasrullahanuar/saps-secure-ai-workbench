@@ -1,6 +1,6 @@
 """Local SAPS demo: role-based workspaces with optional local demo MFA."""
 
-from datetime import date, timedelta
+from datetime import date, time as clock_time, timedelta
 from functools import partial
 from pathlib import Path
 import csv
@@ -44,6 +44,7 @@ from app.cosec import (
     cosec_report, document_kind, report_sections, task_status,
 )
 from app.database import begin_write, initialize_database
+from app import dbms_audit, dbms_tests
 from app.department_reports import accounting_analysis, accounting_checks, compliance_report
 from app.document_extraction import ExtractionError, SUPPORTED_SUFFIXES, extract_text
 from app.models import (
@@ -1153,6 +1154,80 @@ def create_app(
             "user": user, "coverage": coverage, "status_labels": STATUS_LABELS,
         })
 
+    def dbms_response(request: Request, session: Session, user: User, *, error: str | None = None,
+                      selected: str = "", status_code: int = 200):
+        """Show the DBMS audit guide, and for Audit Staff the evidence files the fixed tests can read."""
+        evidence = []
+        if user.role == "audit_staff":
+            for choice in user_engagement_choices(session, user):
+                try:
+                    sources = retrieval_service.structured_csv_sources(session, user.id, choice["client_id"], "audit")
+                except ValueError as exc:
+                    error = error or str(exc)
+                    continue
+                for document_id, _filename, _classification, text in sources:
+                    try:
+                        kind, _rows = dbms_tests.read_evidence(text)
+                    except dbms_tests.UnsupportedEvidence:
+                        continue
+                    evidence.append({"client_id": choice["client_id"], "client_name": choice["client_name"],
+                                     "document_id": document_id, "label": dbms_tests.KIND_LABELS[kind]})
+        return templates.TemplateResponse(request, "dbms_audit.html", {
+            "user": user, "guide": dbms_audit, "evidence": evidence, "error": error, "selected": selected,
+            "trail_tests": dbms_tests.TRAIL_TESTS, "module_tests": dbms_tests.MODULE_TESTS,
+            "backup_tests": dbms_tests.ADMIN_TESTS["backup"],
+            "office_start": f"{dbms_tests.OFFICE_START:%H:%M}", "office_end": f"{dbms_tests.OFFICE_END:%H:%M}",
+            "sample_files": [name for name in PROGRAMS["dbms"].evidence_pack if name.endswith(".csv")],
+        }, status_code=status_code, headers={"Cache-Control": "no-store"})
+
+    @application.get("/audit/dbms", response_class=HTMLResponse)
+    def dbms_audit_page(request: Request, session: Session = Depends(db_session),
+                        user: User = Depends(require_audit_coverage)):
+        return dbms_response(request, session, user)
+
+    @application.post("/audit/dbms/run", response_class=HTMLResponse)
+    def run_dbms_tests(request: Request, evidence: str = Form(..., max_length=40),
+                       office_start: clock_time = Form(...), office_end: clock_time = Form(...),
+                       session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        """Run the fixed database tests on one assigned CSV and save the result as a draft report."""
+        match = re.fullmatch(r"([0-9]{1,9}):([0-9]{1,9})", evidence)
+        if match is None:
+            return dbms_response(request, session, user, error="Choose an evidence file from the list.", status_code=404)
+        client_id, document_id = int(match[1]), int(match[2])
+        try:
+            found = retrieval_service.document_by_id(session, user.id, client_id, "audit", document_id)
+        except AccessDenied:
+            return dbms_response(request, session, user, status_code=403,
+                                 error="Access denied: you are not assigned to this client's Audit engagement.")
+        if found is None or found[0].ingestion_status not in {"accepted", "redacted"}:
+            return dbms_response(request, session, user, error="Evidence file not found.", status_code=404)
+        try:
+            kind, report = dbms_tests.build_report(
+                found[1], office_start.replace(tzinfo=None), office_end.replace(tzinfo=None))
+        except dbms_tests.UnsupportedEvidence as exc:
+            return dbms_response(request, session, user, error=str(exc), selected=evidence, status_code=422)
+
+        # Recheck the assignment under the write lock before saving, as for every other draft.
+        begin_write(session)
+        available = assigned_client(session, user, client_id, "audit") is not None and session.scalar(
+            select(Document.id).where(Document.id == document_id, Document.client_id == client_id,
+                                      Document.service_line == "audit"))
+        if not available:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_tests", "reason": "assignment_changed"})
+            return dbms_response(request, session, user, error="The evidence file is no longer available.", status_code=403)
+        draft = Draft(client_id=client_id, service_line="audit", draft_type=AUDIT_PROFILES["dbms"].draft_type,
+                      content=report.model_dump_json(), status="draft", prepared_by=user.id)
+        session.add(draft)
+        session.flush()
+        for index, procedure in enumerate(report.procedures, 1):
+            session.add(DraftCitation(draft_id=draft.id, document_id=document_id,
+                                      chunk_id=f"D{document_id}:P{index}", source_excerpt=procedure.source_excerpt))
+        audit_event(session, user.id, "dbms_tests_run", {
+            "draft_id": draft.id, "document_id": document_id, "client_id": client_id, "service_line": "audit",
+            "evidence_kind": kind, "test_count": len(report.procedures), "screening_level": report.overall_risk,
+        })
+        return RedirectResponse(f"/drafts#draft-{draft.id}", status_code=303)
+
     @application.get("/cosec/approved-reports")
     def cosec_approved_reports(request: Request, session: Session = Depends(db_session),
                                user: User = Depends(require_cosec)):
@@ -1544,6 +1619,11 @@ def create_app(
             revised = validate_report(content, draft.draft_type in AUDIT_REPORT_TYPES, scoped_citations(session, draft))
         except ValueError:
             reject_transition(session, user, draft_id, "revise", 422, "Keep the existing citation references and valid report format.")
+        if draft.draft_type in AUDIT_REPORT_TYPES:
+            # A preparer cannot relabel an AI-generated report as rule-based, or the reverse.
+            report = AuditReport.model_validate_json(revised)
+            report.rule_based = AuditReport.model_validate_json(previous.content).rule_based
+            revised = report.model_dump_json()
         if revised == previous.content:
             reject_transition(session, user, draft_id, "revise", 422, "Change the report before saving a revision.")
         if not transition(session, draft, "draft", content=revised):

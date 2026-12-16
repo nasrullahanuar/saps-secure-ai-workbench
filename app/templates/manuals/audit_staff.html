@@ -27,6 +27,7 @@
         <tr><th scope="row">System Audit AI</th><td>Generate preliminary procedures for a working paper with the HR, Sales, Purchases, DBMS, SDLC or General focus, or draft a ledger exception risk note.</td></tr>
         <tr><th scope="row">Search / Chat</th><td>Ask questions about your engagement's documents and get cited answers.</td></tr>
         <tr><th scope="row">My Drafts</th><td>Record procedure evaluations, set due dates, prepare fee estimates, submit and revise reports.</td></tr>
+        <tr><th scope="row">DBMS Audit</th><td>Learn how HR, sales, purchasing and stock data are audited, then run fixed tests on an uploaded audit trail, account listing, change register, log review register or backup log. The result is saved in My Drafts.</td></tr>
         <tr><th scope="row">Audit Coverage</th><td>See each department's programme, the client roles audited and what has been audited so far.</td></tr>
       </tbody>
     </table>
@@ -65,6 +66,7 @@
     <tbody>
       <tr><th scope="row">Upload evidence</th><td>Engagement assignment checked before the file is read; ingestion gate scans for NRIC, passport, bank, tax and secret patterns, redacts or blocks, and classifies the file.</td><td><code>documents</code> table; redacted text under <code>data/documents/&lt;client&gt;/audit/</code></td><td><code>ingestion_accepted</code>, <code>ingestion_redacted</code>, <code>ingestion_blocked</code>, <code>upload_denied</code></td></tr>
       <tr><th scope="row">Generate procedures</th><td>Role, engagement and document scope rechecked before and after the background job; prompt wrapped as untrusted data; output validated against the report schema and cited lines.</td><td><code>audit_generation_jobs</code>, <code>drafts</code>, <code>draft_citations</code></td><td><code>system_audit_queued</code>, <code>draft_created</code></td></tr>
+      <tr><th scope="row">Run database tests</th><td>Role, engagement and document scope; the file must match a known layout; fixed rules run without a language model.</td><td><code>drafts</code>, <code>draft_citations</code></td><td><code>dbms_tests_run</code></td></tr>
       <tr><th scope="row">Record an evaluation</th><td>Only the preparer of an open draft; criterion source must be accepted for the department; decision standard applied; evidence documents must belong to the same engagement.</td><td>Procedure fields inside the draft's report JSON</td><td><code>audit_procedure_evaluated</code>, <code>audit_decision_rule_blocked</code></td></tr>
       <tr><th scope="row">Submit or revise</th><td>Only the preparer; every procedure complete; scope rechecked; content and citations snapshotted as a numbered version.</td><td><code>report_versions</code></td><td><code>draft_submitted</code>, <code>draft_revised</code></td></tr>
       <tr><th scope="row">View coverage</th><td>Audit Staff and partners only; shows only reports you can see in your engagements.</td><td>Read only</td><td><code>audit_coverage_viewed</code></td></tr>

@@ -1,4 +1,17 @@
 [[releases]]
+version = "0.7.0"
+date = 2026-12-17
+title = "DBMS audit for HR, sales, purchasing and stock data"
+changes = [
+  "Add a DBMS Audit page with the five main audit areas and separate sub-activities, information required, risks, procedures and outcomes for HR, sales, audit-firm purchasing and stock data.",
+  "Add fixed-rule database tests for office hours, approval, audit trail gaps, value history, privileged accounts, changes, log review, backups and errors specific to each data area.",
+  "Save test results as cited, rule-based drafts that need auditor evaluation and independent partner approval.",
+  "Make the audit trail extract and the backup and restore log core evidence for a DBMS audit.",
+  "Add four synthetic audit trail files and a host script that restarts the classroom link without changing accounts.",
+  "Add a backup and recovery section, a table of techniques and the risks they answer, and a map of the 18 requested DBMS audit topics to page sections.",
+]
+
+[[releases]]
 version = "0.6.12"
 date = 2026-12-14
 title = "Department audit programmes, decision standard and role-specific manuals"
