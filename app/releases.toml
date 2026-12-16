@@ -9,6 +9,7 @@ changes = [
   "Make the audit trail extract and the backup and restore log core evidence for a DBMS audit.",
   "Add four synthetic audit trail files and a host script that restarts the classroom link without changing accounts.",
   "Add a backup and recovery section, a table of techniques and the risks they answer, and a map of the 18 requested DBMS audit topics to page sections.",
+  "Merge the classroom host fixes: a wider stored-report schema keeps older audit drafts readable, and the app-help launcher opens without JavaScript.",
 ]
 
 [[releases]]

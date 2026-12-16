@@ -66,7 +66,7 @@ from app.report_workflow import (
 from app.scanner import scan_text
 from app.system_audit import (
     AUDIT_CRITERION_SOURCES, AUDIT_PROFILES, AUDIT_REPORT_TYPES, COBIT_OBJECTIVES, MAX_AUDIT_BYTES,
-    AuditFocus, AuditReport, InvalidAuditReport, analyze_document, audit_decision_gaps,
+    AuditFocus, AuditReport, InvalidAuditReport, StoredAuditReport, analyze_document, audit_decision_gaps,
     program_for_report_type, redact_report_values,
 )
 from app.audit_programs import (
@@ -1326,7 +1326,7 @@ def create_app(
             "versions": versions, "reviews": reviews, "status_labels": STATUS_LABELS,
             "submittable": SUBMITTABLE, "cosec_report_type": COSEC_REPORT,
             "approved_only": approved_only, "approval_status": approval_status, "approval_details": approval_details,
-            "audit_reports": {draft.id: AuditReport.model_validate_json(draft.content)
+            "audit_reports": {draft.id: StoredAuditReport.model_validate_json(draft.content)
                               for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
             "audit_evidence_documents": audit_evidence_documents,
             "audit_evidence_choices": audit_evidence_choices,
@@ -1389,7 +1389,7 @@ def create_app(
             fee_query = fee_query.where(AuditFeeProposal.id == -1)
         fee_review_items = session.execute(fee_query).all()
         fee_reports = {
-            fee_draft.id: AuditReport.model_validate_json(fee_draft.content)
+            fee_draft.id: StoredAuditReport.model_validate_json(fee_draft.content)
             for _, fee_draft, _, _ in fee_review_items
         }
         audit_evidence_documents = {}
@@ -1409,7 +1409,7 @@ def create_app(
             "user": user, "drafts": drafts, "versions": versions, "reviews": reviews,
             "status_labels": STATUS_LABELS, "departments": departments, "department": department,
             "cosec_report_type": COSEC_REPORT,
-            "audit_reports": {draft.id: AuditReport.model_validate_json(versions[draft.id][0].content)
+            "audit_reports": {draft.id: StoredAuditReport.model_validate_json(versions[draft.id][0].content)
                               for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
             "audit_evidence_documents": audit_evidence_documents,
             "fee_review_items": fee_review_items,
@@ -1822,7 +1822,7 @@ def create_app(
                 "Cache-Control": "no-store",
             })
         if draft.draft_type in AUDIT_REPORT_TYPES:
-            export_report = AuditReport.model_validate_json(content)
+            export_report = StoredAuditReport.model_validate_json(content)
             evidence_ids = {item for procedure in export_report.procedures for item in procedure.supporting_document_ids}
             evidence_documents = {
                 item.id: item for item in session.scalars(select(Document).where(

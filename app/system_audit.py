@@ -165,6 +165,43 @@ class AuditReport(BaseModel):
     procedures: list[AuditProcedure] = Field(min_length=1, max_length=8)
 
 
+StoredText = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=5000)]
+
+
+class StoredAuditProcedure(AuditProcedure):
+    """Read schema kept wider than generation limits so earlier drafts remain usable."""
+
+    area: StoredText
+    identified_risk: StoredText
+    documented_observation: StoredText
+    source_excerpt: StoredText
+    existing_control: StoredText
+    control_weakness: StoredText
+    impact: StoredText
+    likelihood: StoredText
+    risk_justification: StoredText
+    objective: StoredText
+    steps: list[StoredText] = Field(min_length=2, max_length=12)
+    technique: StoredText
+    required_evidence: StoredText
+    expected_condition: StoredText
+    recommendation: StoredText
+
+
+class StoredAuditReport(AuditReport):
+    """Persisted report schema accepting older generated report sizes."""
+
+    summary: StoredText
+    purpose_and_scope: StoredText
+    processes_and_systems: StoredText
+    administrative_controls: StoredText
+    physical_controls: StoredText
+    technical_controls: StoredText
+    overall_justification: StoredText
+    missing_information: list[StoredText] = Field(max_length=32)
+    procedures: list[StoredAuditProcedure] = Field(min_length=1, max_length=32)
+
+
 class InvalidAuditReport(Exception):
     pass
 
