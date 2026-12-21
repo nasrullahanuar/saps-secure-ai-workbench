@@ -1,0 +1,3 @@
+customer_id,status,credit_limit
+CUST-001,Active,1000
+CUST-002,Active,500

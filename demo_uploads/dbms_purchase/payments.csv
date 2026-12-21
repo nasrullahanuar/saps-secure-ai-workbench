@@ -1,0 +1,4 @@
+payment_id,invoice_id,po_id,grn_id,amount,created_by,approved_by,approval_status
+PAY-001,INV-001,PO-001,GRN-001,1250,STAFF-005,STAFF-005,Approved
+PAY-002,INV-MISSING,PO-MISSING,GRN-MISSING,75,STAFF-006,,Pending
+PAY-002,INV-MISSING,PO-MISSING,GRN-MISSING,75,STAFF-006,,Pending

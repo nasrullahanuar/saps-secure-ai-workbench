@@ -1,0 +1,19 @@
+<article class="card draft-card" id="draft-{{ draft.id }}">
+  <div class="card-header">
+    <div><p class="eyebrow">{{ departments[draft.service_line] }}</p><h3>{% if draft.draft_type == 'dbms_sales_caat_report' %}Sales findings report #{{ draft.id }}{% elif draft.draft_type == 'dbms_purchase_caat_report' %}Purchase Audit Report #{{ draft.id }}{% else %}Report #{{ draft.id }}{% endif %} &middot; Version {{ version.number }}</h3></div>
+    <span class="badge badge-info">{{ "Pending Approval" if draft.service_line == "cosec" and draft.status == "submitted" else status_labels.get(draft.status, draft.status | title) }}</span>
+  </div>
+  <div class="card-body">
+    {% if draft.id in audit_reports %}
+      {% set audit_report = audit_reports[draft.id] %}{% set report_is_draft = true %}{% set interactive_procedures = true %}{% set audit_profile = audit_report_types[draft.draft_type] %}
+      {% include 'partials/system_audit_report.html' %}
+    {% elif draft.draft_type == cosec_report_type %}
+      {% set cosec_content = version.content %}{% include "partials/cosec_report.html" %}
+    {% else %}<pre class="workflow-output">{{ version.content }}</pre>{% endif %}
+    <p class="field-hint">Prepared by user #{{ draft.prepared_by }}</p>
+    {% for citation in version.citations %}<div class="source-card"><span class="citation-chip">{{ citation.chunk_id }}</span>{% if citation.category is defined %}<p><strong>Purchase evidence:</strong> {{ citation.category }} · {{ citation.filename }}{% if citation.finding_ids %} · Finding(s): {{ citation.finding_ids|join(', ') }}{% endif %}{% if citation.working_papers %} · Working paper(s): {{ citation.working_papers|join(', ') }}{% endif %}{% if citation.source_references %} · Source reference(s): {{ citation.source_references|join(', ') }}{% endif %}</p>{% else %}<a href="/documents/{{ citation.document_id }}?client_id={{ draft.client_id }}&amp;service_line={{ draft.service_line }}">Open evidence DOC-{{ citation.document_id }}</a>{% endif %}<pre>{{ citation.source_excerpt }}</pre></div>{% else %}<p class="field-hint">No source citations were recorded for this report version.</p>{% endfor %}
+    {% include 'partials/report_history.html' %}
+    {% if draft.status == 'submitted' %}<form method="post" action="/drafts/{{ draft.id }}/review" hx-boost="false"><input type="hidden" name="version" value="{{ version.number }}"><button class="btn btn-secondary" type="submit">Start review</button></form>
+    {% else %}<form method="post" class="workflow-form" hx-boost="false"><input type="hidden" name="version" value="{{ version.number }}"><label class="field"><span>Review comments (required to return a report)</span><textarea class="input" name="comments" rows="3" maxlength="2000"></textarea></label><div class="draft-actions"><button class="btn btn-primary" type="submit" formaction="/drafts/{{ draft.id }}/approve">Approve report</button><button class="btn btn-secondary" type="submit" formaction="/drafts/{{ draft.id }}/reject">{{ 'Return for revision' if draft.draft_type == 'dbms_purchase_caat_report' else 'Reject report' }}</button></div></form>{% endif %}
+  </div>
+</article>

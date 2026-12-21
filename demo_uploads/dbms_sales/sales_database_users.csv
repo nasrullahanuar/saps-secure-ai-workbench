@@ -1,0 +1,3 @@
+db_user_id,staff_id,status,staff_status
+DB-USER-101,STAFF-001,Active,Resigned
+DB-USER-102,STAFF-002,Active,Active

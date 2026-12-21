@@ -1,0 +1,58 @@
+{% for paper in hr_working_papers %}
+  <article class="card draft-card" id="{{ paper.working_paper_id }}">
+    <div class="card-header">
+      <div><p class="eyebrow">{{ hr_wp_clients[paper.id] }} · Audit engagement {{ paper.engagement_id }}</p>
+        <h3>{{ paper.working_paper_id }} · {{ paper.audit_area }}</h3></div>
+      <span class="badge {% if paper.review_status == 'approved' %}badge-success{% else %}badge-info{% endif %}">{{ paper.review_status | title }}</span>
+    </div>
+    <div class="card-body">
+      <dl class="data-list">
+        <dt>Client</dt><dd>{{ hr_wp_clients[paper.id] }} ({{ paper.client_id }})</dd>
+        <dt>Engagement</dt><dd>Audit engagement {{ paper.engagement_id }}</dd>
+        <dt>Audit area</dt><dd>{{ paper.audit_area }}</dd>
+        <dt>Prepared by</dt><dd>{{ hr_wp_preparers[paper.id] }} · {{ paper.prepared_at | malaysia_time }} MYT</dd>
+        <dt>Submitted</dt><dd>{{ hr_wp_submitted_at[paper.id] | malaysia_time }} MYT</dd>
+        <dt>Review status</dt><dd>{{ paper.review_status | title }}</dd>
+      </dl>
+
+      {% set exception = hr_wp_exceptions[paper.id] %}
+      <details class="manual-disclosure" open>
+        <summary>Inspect working paper, exception and evidence</summary>
+        <p><strong>Related exception:</strong> {{ exception.exception_id }} · {{ exception.rule | replace('_', ' ') | title }} · {{ exception.classification | replace('_', ' ') | title if exception.classification else 'Not classified' }}</p>
+        <p><strong>Exception details:</strong> {{ exception.description }}</p>
+        {% if exception.employee_reference %}<p><strong>Employee or transaction reference:</strong> {{ exception.employee_reference }}</p>{% endif %}
+        {% if exception.investigation_notes %}<p><strong>Investigation notes:</strong> {{ exception.investigation_notes }}</p>{% endif %}
+        {% if exception.management_explanation %}<p><strong>Management explanation:</strong> {{ exception.management_explanation }}</p>{% endif %}
+        <p><strong>Audit objective:</strong> {{ paper.audit_objective }}</p>
+        <p><strong>Risk:</strong> {{ paper.identified_risk }}</p>
+        <p><strong>Expected control:</strong> {{ paper.expected_control }}</p>
+        <p><strong>Procedure performed:</strong> {{ paper.procedure_performed }}</p>
+        <p><strong>Population:</strong> {{ paper.population_details or 'Not recorded' }}</p>
+        <p><strong>Sample:</strong> {{ paper.sample_details or 'Not recorded' }}</p>
+        <p><strong>Test results:</strong> {{ paper.test_results }}</p>
+        <p><strong>Auditor observations:</strong> {{ paper.auditor_observations }}</p>
+        <p><strong>Investigation details:</strong> {{ paper.investigation_details }}</p>
+        <p><strong>Conclusion:</strong> {{ paper.conclusion_type | replace('_', ' ') | title }} · {{ paper.conclusion }}</p>
+        <p><strong>Supporting evidence:</strong>
+          {% for document in hr_wp_documents[paper.id] %}
+            <a href="/documents/{{ document.id }}?client_id={{ paper.client_id }}&amp;service_line=audit">DOC-{{ document.id }} · {{ document.filename }}</a>{% if not loop.last %}, {% endif %}
+          {% else %}No linked evidence is available.{% endfor %}
+        </p>
+      </details>
+
+      <details class="manual-disclosure">
+        <summary>Review history ({{ hr_wp_history[paper.id] | length }} events)</summary>
+        {% if hr_wp_history[paper.id] %}<ol>
+          {% for event in hr_wp_history[paper.id] %}<li><strong>{{ event.action }}</strong> · {{ event.actor }} · {{ event.created_at | malaysia_time }} MYT{% if event.comments %}<p>{{ event.comments }}</p>{% endif %}</li>{% endfor %}
+        </ol>{% else %}<p>No review events were recorded for this paper.</p>{% endif %}
+      </details>
+
+      {% if paper.review_status == 'submitted' %}
+        <form method="post" action="/dbms/hr/working-papers/{{ paper.id }}/review" class="form-stack" hx-boost="false">
+          <label class="field">Review comments<textarea class="input" name="comments" rows="3" maxlength="2000" aria-describedby="review-comment-hint-{{ paper.id }}"></textarea><span class="field-hint" id="review-comment-hint-{{ paper.id }}">Comments are required when returning the paper.</span></label>
+          <div class="draft-actions"><button class="btn btn-primary" name="decision" value="approved" type="submit">Approve working paper</button><button class="btn btn-secondary" name="decision" value="returned" type="submit">Return for revision</button></div>
+        </form>
+      {% else %}<p class="field-hint">Approved working papers remain available as reviewed records and support for their linked findings.</p>{% endif %}
+    </div>
+  </article>
+{% else %}<p class="empty-state">No HR working papers are awaiting your review.</p>{% endfor %}

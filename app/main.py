@@ -1,6 +1,6 @@
 """Local SAPS demo: role-based workspaces with optional local demo MFA."""
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from functools import partial
 from pathlib import Path
 import csv
@@ -13,6 +13,7 @@ import secrets
 import time
 from uuid import uuid4
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 import pyotp
 from pydantic import BaseModel, Field, ValidationError
@@ -45,9 +46,13 @@ from app.cosec import (
 )
 from app.database import begin_write, initialize_database
 from app.department_reports import accounting_analysis, accounting_checks, compliance_report
+from app.dbms_audit import CATEGORIES as DBMS_ALL_CATEGORIES, REQUIRED_FIELDS as DBMS_REQUIRED_FIELDS, KEY_FIELDS as DBMS_KEY_FIELDS, parse_csv as parse_dbms_csv, run_hr_caats, run_purchase_caats, run_sales_caats
 from app.document_extraction import ExtractionError, SUPPORTED_SUFFIXES, extract_text
 from app.models import (
-    Approval, AuditFeeProposal, AuditGenerationJob, AuditLog, AuditTaskReminder, Client, ComplianceTask, CorporateDocumentProfile, DeletionRequest, Document, Draft, DraftCitation, Engagement,
+    Approval, AuditFeeProposal, AuditGenerationJob, AuditLog, AuditTaskReminder, Client, ComplianceTask, CorporateDocumentProfile, DbmsEvidence, DeletionRequest, Document, Draft, DraftCitation, Engagement,
+    HrAuditException, HrAuditFinding, HrAuditPlan, HrWorkingPaper, SalesAuditException, SalesAuditFinding,
+    SalesAuditPlan, SalesWorkingPaper, PurchaseAuditPlan, PurchaseAuditException, PurchaseWorkingPaper,
+    PurchaseAuditFinding, PurchaseAuditReport,
     IndependenceReview, ReportReviewVersion, ReportVersion, User,
 )
 from app.models import utc_now
@@ -74,13 +79,30 @@ from app.prompt_security import contains_instruction_like_text, wrap_untrusted_s
 from app.workflow_policy import MODULE_SERVICES, MODULES, WORKFLOWS, cited_references, valid_cited_claim_lines
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
+MALAYSIA_TIMEZONE = ZoneInfo("Asia/Kuala_Lumpur")
 AUDIT_GUIDE_ROLES = frozenset({"audit_staff", "it_admin"})
+DBMS_HR_CATEGORIES = {key: value for key, value in DBMS_ALL_CATEGORIES.items() if not key.startswith(("purchase_", "sales_"))}
+DBMS_HR_SAMPLE_FILES = frozenset({
+    "staff_list.csv", "database_users.csv", "change_log.csv",
+    "salary_approvals.csv", "backup_restore_log.csv",
+})
+DBMS_PURCHASE_SAMPLE_FILES = frozenset({
+    "supplier_master.csv", "purchase_orders.csv", "goods_received_notes.csv",
+    "supplier_invoices.csv", "payments.csv", "purchase_database_users.csv",
+    "purchase_change_log.csv", "approval_list.csv",
+})
+DBMS_PURCHASE_CATEGORIES = {key: value for key, value in DBMS_ALL_CATEGORIES.items() if key.startswith("purchase_")}
+DBMS_SALES_SAMPLE_FILES = frozenset({
+    "customer_master.csv", "sales_orders.csv", "delivery_notes.csv", "sales_invoices.csv",
+    "receipts.csv", "sales_database_users.csv", "sales_change_log.csv", "sales_approval_list.csv",
+})
+DBMS_SALES_CATEGORIES = {key: value for key, value in DBMS_ALL_CATEGORIES.items() if key.startswith("sales_")}
 AUDIT_SAMPLES = frozenset({
     "demo_audit_walkthrough.csv", "demo_hr_leaver_audit.txt",
     "demo_dbms_audit.txt", "demo_dbms_change_audit.txt",
     "demo_sdlc_audit.txt", "demo_sdlc_traceability_audit.txt",
     "demo_purchases_audit.txt", "demo_sales_audit.txt",
-})
+}) | DBMS_HR_SAMPLE_FILES | DBMS_PURCHASE_SAMPLE_FILES | DBMS_SALES_SAMPLE_FILES
 MAX_UPLOAD_BYTES = 1_048_576
 REMINDER_WINDOW_DAYS = 7
 HELP_SOURCE_LINKS = {
@@ -88,6 +110,14 @@ HELP_SOURCE_LINKS = {
     "audit_guide": ("Audit Task Guide", "/profile/manual/audit"),
     "system_documentation": ("System Documentation", "/admin/system-documentation"),
 }
+
+
+def format_malaysia_time(value: datetime | None, pattern: str = "%Y-%m-%d %H:%M") -> str:
+    """Render persisted UTC datetimes in Malaysia time; SQLite may return naive UTC values."""
+    if value is None:
+        return ""
+    aware = value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value
+    return aware.astimezone(MALAYSIA_TIMEZONE).strftime(pattern)
 
 
 class AppHelpTurn(BaseModel):
@@ -137,6 +167,7 @@ def create_app(
     app_help_call_times: dict[int, list[float]] = {}
     application.mount("/static", StaticFiles(directory=str(Path(__file__).parent / "static")), name="static")
     templates = Jinja2Templates(directory=str(TEMPLATES_DIR))
+    templates.env.filters["malaysia_time"] = format_malaysia_time
     templates.env.globals["app_version"] = VERSION
     templates.env.globals["audit_guide_roles"] = AUDIT_GUIDE_ROLES
     templates.env.globals["audit_profiles"] = AUDIT_PROFILES
@@ -531,7 +562,8 @@ def create_app(
     def audit_sample(filename: str, user: User = Depends(require_audit_guide)):
         if filename not in AUDIT_SAMPLES:
             raise HTTPException(status_code=404, detail="Audit sample not found")
-        sample = TEMPLATES_DIR.parent.parent / "demo_uploads" / filename
+        sample_root = TEMPLATES_DIR.parent.parent / "demo_uploads"
+        sample = sample_root / ("dbms_hr" if filename in DBMS_HR_SAMPLE_FILES else "dbms_purchase" if filename in DBMS_PURCHASE_SAMPLE_FILES else "dbms_sales" if filename in DBMS_SALES_SAMPLE_FILES else "") / filename
         if not sample.is_file():
             raise HTTPException(status_code=404, detail="Audit sample not found")
         return FileResponse(sample, filename=filename)
@@ -839,6 +871,2144 @@ def create_app(
         return RedirectResponse("/cosec/calendar", status_code=303)
 
 
+    DBMS_HR_SUBACTIVITIES = (
+        ("user_access", "User access", ("staff", "database_users")),
+        ("employee_changes", "Employee changes", ("staff", "change_log")),
+        ("salary_changes", "Salary changes", ("change_log", "salary_approvals")),
+        ("backup_recovery", "Backup and recovery", ("backup_restore",)),
+    )
+
+    def dbms_hr_inputs(session: Session, user: User, client_id: int):
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_hr", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        rows = session.execute(
+            select(DbmsEvidence, Document).join(Document, Document.id == DbmsEvidence.document_id)
+            .where(DbmsEvidence.client_id == client_id, Document.service_line == "audit")
+            .order_by(DbmsEvidence.id)
+        ).all()
+        root = storage_root.resolve()
+        evidence, documents = {}, {}
+        for evidence_record, document in rows:
+            path = (storage_root / document.storage_path).resolve()
+            if root not in path.parents or not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            evidence[evidence_record.evidence_category] = text
+            documents[evidence_record.evidence_category] = document
+        return evidence, documents
+
+    def render_dbms_hr(request: Request, session: Session, user: User, *, client_id: int | None = None,
+                       findings=None, office_start="09:00", office_end="18:00", weekdays=(0, 1, 2, 3, 4),
+                       error=None, notice=None, status_code=200):
+        choices = user_engagement_choices(session, user)
+        if client_id is None and choices:
+            client_id = choices[0]["client_id"]
+        if client_id is not None:
+            if not any(choice["client_id"] == client_id and choice["service_line"] == "audit" for choice in choices):
+                raise HTTPException(status_code=403, detail="Choose an assigned Audit engagement.")
+            evidence, documents = dbms_hr_inputs(session, user, client_id)
+        else:
+            evidence, documents = {}, {}
+        checklist = [
+            {"key": key, "title": title, "categories": categories,
+             "received": all(category in documents for category in categories)}
+            for key, title, categories in DBMS_HR_SUBACTIVITIES
+        ]
+        quality = {record.evidence_category: record for record, _ in session.execute(
+            select(DbmsEvidence, Document).join(Document, Document.id == DbmsEvidence.document_id)
+            .where(DbmsEvidence.client_id == client_id, Document.service_line == "audit")
+            .order_by(DbmsEvidence.id)
+        ).all()} if client_id is not None else {}
+        required = [{"key": key, "label": DBMS_HR_CATEGORIES[key], "received": key in documents,
+                     "document": documents.get(key), "quality": quality.get(key)} for key in DBMS_HR_CATEGORIES]
+        plan = session.scalar(select(HrAuditPlan).join(Engagement, Engagement.id == HrAuditPlan.engagement_id)
+                              .where(HrAuditPlan.client_id == client_id, Engagement.service_line == "audit",
+                                     Engagement.user_id == user.id)) if client_id is not None else None
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active")) if client_id is not None else None
+        exceptions = list(session.scalars(select(HrAuditException).where(
+            HrAuditException.engagement_id == engagement_id).order_by(HrAuditException.created_at, HrAuditException.id))) if engagement_id else []
+        confirmed_exception_ids = {item.exception_id for item in exceptions if item.classification == "confirmed_control_deficiency"}
+        report_findings = [item for item in (findings or []) if hr_exception_id(item) in confirmed_exception_ids]
+        corroborating_documents = list(session.scalars(select(Document).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+            .where(Document.client_id == client_id, Document.service_line == "audit")
+            .order_by(Document.created_at.desc()))) if client_id is not None else []
+        working_papers = list(session.scalars(select(HrWorkingPaper).where(
+            HrWorkingPaper.engagement_id == engagement_id).order_by(HrWorkingPaper.created_at.desc()))) if engagement_id else []
+        formal_findings = list(session.scalars(select(HrAuditFinding).where(
+            HrAuditFinding.engagement_id == engagement_id).order_by(HrAuditFinding.created_at.desc()))) if engagement_id else []
+        exceptions_by_id = {item.exception_id: item for item in exceptions}
+        papers_by_exception = {paper.exception_id: paper for paper in working_papers}
+        formal_by_paper = {finding.working_paper_id: finding for finding in formal_findings}
+        wp_evidence_documents = {}
+        for paper in working_papers:
+            document_ids = json.loads(paper.evidence_references_json)
+            wp_evidence_documents[paper.id] = [session.get(Document, item["document_id"]) for item in document_ids
+                if session.get(Document, item["document_id"]) is not None]
+        changes = []
+        change_text = evidence.get("change_log", "")
+        if change_text:
+            try:
+                changes = list(csv.DictReader(change_text.lstrip("\ufeff").splitlines()))
+            except (csv.Error, UnicodeError):
+                changes = []
+        return templates.TemplateResponse(request, "dbms_hr.html", {
+            "user": user, "choices": choices, "client_id": client_id, "checklist": checklist,
+            "plan": plan,
+            "plan_risks": json.loads(plan.risks_json) if plan else [],
+            "plan_programme": json.loads(plan.audit_programme_json) if plan else [],
+            "required": required, "findings": findings, "report_findings": report_findings, "changes": changes,
+            "exceptions": exceptions, "corroborating_documents": corroborating_documents,
+            "working_papers": working_papers, "wp_evidence_documents": wp_evidence_documents,
+            "exceptions_by_id": exceptions_by_id,
+            "formal_findings": formal_findings, "papers_by_exception": papers_by_exception,
+            "formal_by_paper": formal_by_paper,
+            "office_start": office_start, "office_end": office_end, "weekdays": weekdays,
+            "error": error, "notice": notice, "area_title": "HR", "area_slug": "hr",
+            "sample_names": {"staff": "staff_list.csv", "database_users": "database_users.csv", "change_log": "change_log.csv", "salary_approvals": "salary_approvals.csv", "backup_restore": "backup_restore_log.csv"},
+        }, status_code=status_code)
+
+    @application.get("/dbms/hr", response_class=HTMLResponse)
+    def dbms_hr_page(request: Request, client_id: int | None = None,
+                     session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        return render_dbms_hr(request, session, user, client_id=client_id,
+                              notice=request.query_params.get("notice"))
+
+    @application.get("/dbms/hr/help", response_class=HTMLResponse)
+    def dbms_hr_help(request: Request, user: User = Depends(require_audit)):
+        return templates.TemplateResponse(request, "dbms_hr_help.html", {"user": user, "area_title": "HR", "area_slug": "hr"})
+
+    @application.post("/dbms/hr/plan")
+    async def dbms_hr_save_plan(request: Request, client_id: int = Form(...),
+                                period_start: date = Form(...), period_end: date = Form(...),
+                                objectives: str = Form(...), scope: str = Form(...), criteria: str = Form(...),
+                                risks: str = Form(...), audit_programme: str = Form(...),
+                                session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        client = assigned_client(session, user, client_id, "audit")
+        if client is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_hr_plan", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        if period_end < period_start:
+            raise HTTPException(status_code=422, detail="Audit period end must be on or after its start.")
+        values = [objectives.strip(), scope.strip(), criteria.strip(), risks.strip(), audit_programme.strip()]
+        if any(not value for value in values):
+            raise HTTPException(status_code=422, detail="Complete all planning fields before saving.")
+        risk_rows = []
+        for line_number, line in enumerate(risks.splitlines(), 1):
+            parts = [part.strip() for part in line.split("|", 3)]
+            if len(parts) != 4 or any(not part for part in parts):
+                raise HTTPException(status_code=422, detail=f"Risk line {line_number} must be: risk | likelihood | impact | expected control.")
+            likelihood, impact = parts[1].lower(), parts[2].lower()
+            if likelihood not in {"low", "medium", "high"} or impact not in {"low", "medium", "high"}:
+                raise HTTPException(status_code=422, detail=f"Risk line {line_number}: likelihood and impact must be Low, Medium or High.")
+            risk_rows.append({"risk": parts[0], "likelihood": likelihood.title(), "impact": impact.title(), "expected_control": parts[3]})
+        programme = [line.strip() for line in audit_programme.splitlines() if line.strip()]
+        begin_write(session)
+        client = assigned_client(session, user, client_id, "audit")
+        if client is None:
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        plan = session.scalar(select(HrAuditPlan).where(HrAuditPlan.engagement_id == engagement.id))
+        if plan is None:
+            plan = HrAuditPlan(engagement_id=engagement.id, client_id=client_id,
+                audit_period_start=period_start, audit_period_end=period_end,
+                objectives=values[0], scope=values[1], criteria=values[2],
+                risks_json=json.dumps(risk_rows), audit_programme_json=json.dumps(programme), prepared_by=user.id)
+            session.add(plan)
+        else:
+            plan.audit_period_start, plan.audit_period_end = period_start, period_end
+            plan.objectives, plan.scope, plan.criteria = values[0], values[1], values[2]
+            plan.risks_json, plan.audit_programme_json = json.dumps(risk_rows), json.dumps(programme)
+            plan.prepared_by = user.id
+            plan.updated_at = utc_now()
+        audit_event(session, user.id, "dbms_hr_plan_saved", {"client_id": client_id, "engagement_id": engagement.id, "risk_count": len(risk_rows), "programme_steps": len(programme)})
+        return RedirectResponse(f"/dbms/hr?client_id={client_id}&notice=plan_saved#planning", status_code=303)
+
+    @application.post("/dbms/hr/request")
+    async def dbms_hr_request_documents(request: Request, client_id: int = Form(...),
+                                        session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        form = await request.form()
+        categories = sorted(set(form.getlist("category")))
+        allowed = set(DBMS_HR_CATEGORIES)
+        if not categories or any(category not in allowed for category in categories):
+            raise HTTPException(status_code=422, detail="Select one or more HR evidence categories.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_hr_request", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        audit_event(session, user.id, "dbms_hr_evidence_requested", {
+            "client_id": client_id, "categories": categories,
+        })
+        return RedirectResponse(f"/dbms/hr?client_id={client_id}&notice=requested", status_code=303)
+
+    @application.post("/dbms/hr/evidence")
+    async def dbms_hr_upload(client_id: int = Form(...), category: str = Form(...),
+                             file: UploadFile | None = File(None),
+                             session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if category not in DBMS_HR_CATEGORIES:
+            raise HTTPException(status_code=422, detail="Unknown HR evidence category.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "upload_denied", {"client_id": client_id, "service_line": "audit"})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        if file is None or not file.filename or Path(file.filename).suffix.lower() != ".csv":
+            raise HTTPException(status_code=415, detail="Upload a synthetic CSV file for this evidence category.")
+        raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="The evidence file exceeds the 1 MiB limit.")
+        try:
+            raw_text = await run_in_threadpool(extract_text, raw_bytes, ".csv")
+        except ExtractionError:
+            raise HTTPException(status_code=422, detail="The CSV could not be read.") from None
+        scan = scan_text(raw_text)
+        try:
+            rows, missing_columns = parse_dbms_csv(scan.redacted_text, category)
+        except (ValueError, csv.Error, UnicodeError):
+            raise HTTPException(status_code=422, detail="The CSV could not be parsed. Check its delimiter, encoding and header row.") from None
+        if missing_columns:
+            raise HTTPException(status_code=422, detail=f"Missing required column(s): {', '.join(missing_columns)}. The upload was not stored.")
+        duplicate_count = 0
+        invalid_rows = 0
+        seen_keys = set()
+        for row in rows:
+            if "__extra_cells__" in row or any(not row.get(field, "").strip() for field in DBMS_REQUIRED_FIELDS[category]):
+                invalid_rows += 1
+            key = tuple(row.get(field, "").strip().casefold() for field in DBMS_KEY_FIELDS[category])
+            if not all(key):
+                invalid_rows += 1
+                continue
+            if key in seen_keys:
+                duplicate_count += 1
+            seen_keys.add(key)
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "upload_denied", {"client_id": client_id, "reason": "assignment"})
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        document_id = uuid4().hex
+        relative_path = Path("documents") / str(client_id) / "audit" / f"document_{document_id}.csv"
+        absolute_path = storage_root / relative_path
+        digest = hashlib.sha256(scan.redacted_text.encode("utf-8")).hexdigest()
+        document = Document(
+            client_id=client_id, service_line="audit", filename=f"document_{document_id}.csv",
+            classification=scan.classification, storage_path=relative_path.as_posix(), content_hash=digest,
+            ingestion_status="redacted" if scan.findings else "accepted", created_by=user.id,
+        )
+        try:
+            absolute_path.parent.mkdir(parents=True, exist_ok=True)
+            absolute_path.write_text(scan.redacted_text, encoding="utf-8")
+            session.add(document)
+            session.flush()
+            session.add(DbmsEvidence(document_id=document.id, client_id=client_id,
+                                     evidence_category=category, created_by=user.id,
+                                     upload_status="review_required" if duplicate_count or invalid_rows else "accepted",
+                                     record_count=len(rows), duplicate_count=duplicate_count,
+                                     invalid_row_count=invalid_rows))
+            session.add(AuditLog(actor_user_id=user.id,
+                event_type="ingestion_redacted" if scan.findings else "ingestion_accepted",
+                metadata_json=json.dumps({"document_id": document.id, "client_id": client_id,
+                    "service_line": "audit", "classification": scan.classification,
+                    "finding_count": scan.finding_count, "categories": scan.categories}, sort_keys=True)))
+            audit_event(session, user.id, "dbms_hr_evidence_uploaded", {
+                "document_id": document.id, "client_id": client_id, "category": category,
+            })
+        except Exception:
+            session.rollback()
+            absolute_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=500, detail="The scanned evidence could not be stored.") from None
+        return RedirectResponse(f"/dbms/hr?client_id={client_id}&notice=uploaded", status_code=303)
+
+    @application.post("/dbms/hr/exception/investigate")
+    async def dbms_hr_investigate_exception(request: Request, client_id: int = Form(...),
+            exception_id: str = Form(...), classification: str = Form(...),
+            investigation_notes: str = Form(...), management_explanation: str = Form(""),
+            corroborating_document_id: int | None = Form(None),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        allowed = {"cleared", "confirmed_control_deficiency", "unresolved_evidence_gap"}
+        if classification not in allowed:
+            raise HTTPException(status_code=422, detail="Select a valid auditor investigation classification.")
+        if not investigation_notes.strip():
+            raise HTTPException(status_code=422, detail="Record investigation notes before saving.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_hr_exception_investigation", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        record = session.scalar(select(HrAuditException).where(HrAuditException.exception_id == exception_id,
+            HrAuditException.client_id == client_id, HrAuditException.engagement_id == engagement_id))
+        if record is None:
+            raise HTTPException(status_code=404, detail="This exception is not available in the assigned engagement.")
+        if corroborating_document_id is not None:
+            corroborating = session.scalar(select(Document).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+                .where(Document.id == corroborating_document_id, Document.client_id == client_id,
+                       Document.service_line == "audit"))
+            if corroborating is None:
+                raise HTTPException(status_code=422, detail="Choose evidence already linked to this client engagement.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        record.classification = classification
+        record.investigation_notes = scan_text(investigation_notes.strip()).redacted_text
+        record.management_explanation = scan_text(management_explanation.strip()).redacted_text
+        record.corroborating_document_id = corroborating_document_id
+        record.investigated_by = user.id
+        record.updated_at = utc_now()
+        audit_event(session, user.id, "dbms_hr_exception_investigated", {
+            "exception_id": exception_id, "client_id": client_id, "classification": classification,
+            "source_document_id": record.source_document_id,
+            "corroborating_document_id": corroborating_document_id,
+        })
+        return RedirectResponse(f"/dbms/hr?client_id={client_id}&notice=investigation_saved#hr-exceptions", status_code=303)
+
+    @application.post("/dbms/hr/working-papers/save")
+    async def dbms_hr_save_working_paper(request: Request, client_id: int = Form(...),
+            exception_id: str = Form(...), audit_area: str = Form(...), audit_objective: str = Form(...),
+            identified_risk: str = Form(...), expected_control: str = Form(...), procedure_performed: str = Form(""),
+            population_details: str = Form(""), sample_details: str = Form(""), test_results: str = Form(""),
+            auditor_observations: str = Form(""), investigation_details: str = Form(""), conclusion: str = Form(""),
+            conclusion_type: str = Form("pending"), paper_id: int | None = Form(None),
+            submit_for_review: bool = Form(False), additional_evidence_ids: list[int] = Form([]),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_hr_working_paper", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        plan = session.scalar(select(HrAuditPlan).where(HrAuditPlan.engagement_id == engagement.id))
+        if plan is None:
+            raise HTTPException(status_code=409, detail="Save the HR audit plan before preparing working papers.")
+        exception = session.scalar(select(HrAuditException).where(HrAuditException.engagement_id == engagement.id,
+            HrAuditException.exception_id == exception_id))
+        if exception is None:
+            raise HTTPException(status_code=404, detail="The selected exception is not part of this engagement.")
+        paper = session.get(HrWorkingPaper, paper_id) if paper_id else session.scalar(select(HrWorkingPaper).where(
+            HrWorkingPaper.engagement_id == engagement.id, HrWorkingPaper.exception_record_id == exception.id))
+        if paper_id and (paper is None or paper.engagement_id != engagement.id or paper.exception_record_id != exception.id):
+            raise HTTPException(status_code=404, detail="The working paper is not available in this engagement.")
+        if paper and paper.review_status in {"submitted", "approved"}:
+            raise HTTPException(status_code=409, detail="Submitted or approved working papers cannot be edited.")
+        valid_types = {"pending", "cleared_exception", "control_deficiency", "unresolved_evidence_gap"}
+        if conclusion_type not in valid_types:
+            raise HTTPException(status_code=422, detail="Select a valid working paper conclusion status.")
+        reference_ids = []
+        source_doc_id = exception.source_document_id
+        if source_doc_id is not None:
+            reference_ids.append(source_doc_id)
+        if exception.corroborating_document_id is not None:
+            reference_ids.append(exception.corroborating_document_id)
+        for document_id in sorted(set(additional_evidence_ids)):
+            linked = session.scalar(select(Document.id).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+                .where(Document.id == document_id, Document.client_id == client_id, Document.service_line == "audit"))
+            if linked is None:
+                raise HTTPException(status_code=422, detail="Working paper evidence must belong to this client engagement.")
+            reference_ids.append(document_id)
+        evidence_refs = [{"document_id": item, "reference": f"DOC-{item}"} for item in sorted(set(reference_ids))]
+        if submit_for_review:
+            required = {"audit_area": audit_area, "audit_objective": audit_objective, "identified_risk": identified_risk,
+                "expected_control": expected_control, "procedure_performed": procedure_performed,
+                "test_results": test_results, "auditor_observations": auditor_observations,
+                "investigation_details": investigation_details, "conclusion": conclusion}
+            if any(not str(value).strip() for value in required.values()):
+                raise HTTPException(status_code=422, detail="Complete procedure, evidence, results, observations, investigation and conclusion before review submission.")
+            if not evidence_refs:
+                raise HTTPException(status_code=422, detail="A working paper must cite its source evidence before review submission.")
+            allowed_conclusions = {
+                "cleared": {"cleared_exception", "unresolved_evidence_gap"},
+                "confirmed_control_deficiency": {"control_deficiency", "unresolved_evidence_gap"},
+                "unresolved_evidence_gap": {"unresolved_evidence_gap"},
+                None: {"pending", "unresolved_evidence_gap"},
+            }
+            if conclusion_type not in allowed_conclusions[exception.classification]:
+                raise HTTPException(status_code=422, detail="Conclusion must agree with the auditor’s exception classification; unresolved gaps must remain unresolved.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        if paper is None:
+            paper = HrWorkingPaper(working_paper_id=f"HWP-{client_id}-{uuid4().hex[:10].upper()}",
+                engagement_id=engagement.id, client_id=client_id, plan_id=plan.id,
+                exception_record_id=exception.id, exception_id=exception.exception_id, prepared_by=user.id)
+            session.add(paper)
+        paper.audit_area = scan_text(audit_area.strip()).redacted_text
+        paper.audit_objective = scan_text(audit_objective.strip()).redacted_text
+        paper.identified_risk = scan_text(identified_risk.strip()).redacted_text
+        paper.expected_control = scan_text(expected_control.strip()).redacted_text
+        paper.procedure_performed = scan_text(procedure_performed.strip()).redacted_text
+        paper.evidence_references_json = json.dumps(evidence_refs)
+        paper.population_details = scan_text(population_details.strip()).redacted_text
+        paper.sample_details = scan_text(sample_details.strip()).redacted_text
+        paper.test_results = scan_text(test_results.strip()).redacted_text
+        paper.auditor_observations = scan_text(auditor_observations.strip()).redacted_text
+        paper.investigation_details = scan_text(investigation_details.strip()).redacted_text
+        paper.conclusion = scan_text(conclusion.strip()).redacted_text
+        paper.conclusion_type = conclusion_type
+        paper.updated_at = utc_now()
+        if paper.review_status == "returned":
+            # Keep the latest reviewer and return comments visible through correction
+            # and resubmission; immutable audit events preserve every earlier round.
+            paper.review_status = "draft"
+        if submit_for_review:
+            paper.review_status = "submitted"
+        session.flush()
+        audit_event(session, user.id, "dbms_hr_working_paper_submitted" if submit_for_review else "dbms_hr_working_paper_saved", {
+            "working_paper_id": paper.working_paper_id, "client_id": client_id,
+            "exception_id": exception_id, "review_status": paper.review_status,
+            "evidence_document_ids": sorted(set(reference_ids)),
+        })
+        return RedirectResponse(f"/dbms/hr?client_id={client_id}&notice=working_paper_saved#working-papers", status_code=303)
+
+    def partner_hr_working_paper_queue(session: Session, user: User):
+        client_ids = select(Engagement.client_id).where(Engagement.user_id == user.id,
+            Engagement.service_line == "audit", Engagement.status == "active")
+        rows = session.execute(select(HrWorkingPaper, Client.name, User.username, HrAuditException)
+            .join(Client, Client.id == HrWorkingPaper.client_id)
+            .join(User, User.id == HrWorkingPaper.prepared_by)
+            .join(HrAuditException, HrAuditException.id == HrWorkingPaper.exception_record_id)
+            .where(HrWorkingPaper.review_status.in_(("submitted", "approved")),
+                HrWorkingPaper.client_id.in_(client_ids), HrWorkingPaper.prepared_by != user.id,
+                client_available())
+            .order_by(HrWorkingPaper.updated_at.desc(), HrWorkingPaper.id.desc())).all()
+        papers = [row[0] for row in rows]
+        clients = {paper.id: client_name for paper, client_name, _, _ in rows}
+        preparers = {paper.id: preparer_name for paper, _, preparer_name, _ in rows}
+        exceptions = {paper.id: exception for paper, _, _, exception in rows}
+        documents, history, submitted_at = {}, {paper.id: [] for paper in papers}, {}
+        for paper in papers:
+            try:
+                references = json.loads(paper.evidence_references_json)
+            except (TypeError, ValueError):
+                references = []
+            documents[paper.id] = []
+            for reference in references:
+                document = session.scalar(select(Document).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+                    .where(Document.id == reference.get("document_id"), Document.client_id == paper.client_id,
+                           Document.service_line == "audit"))
+                if document is not None:
+                    documents[paper.id].append(document)
+        if papers:
+            events = session.execute(select(AuditLog, User.username).outerjoin(
+                User, User.id == AuditLog.actor_user_id).where(AuditLog.event_type.in_(
+                    ("dbms_hr_working_paper_submitted", "dbms_hr_working_paper_reviewed")))
+                .order_by(AuditLog.created_at, AuditLog.id)).all()
+            paper_by_reference = {paper.working_paper_id: paper for paper in papers}
+            for event, actor_name in events:
+                try:
+                    detail = json.loads(event.metadata_json)
+                except (TypeError, ValueError):
+                    continue
+                paper = paper_by_reference.get(detail.get("working_paper_id"))
+                if paper is None:
+                    continue
+                if event.event_type == "dbms_hr_working_paper_submitted":
+                    submitted_at[paper.id] = event.created_at
+                    action = "Submitted" if not history[paper.id] else "Resubmitted"
+                else:
+                    action = str(detail.get("decision", "reviewed")).replace("_", " ").title()
+                history[paper.id].append({"action": action, "actor": actor_name or "Unknown user",
+                    "created_at": event.created_at, "comments": detail.get("comments", "")})
+            for paper in papers:
+                submitted_at.setdefault(paper.id, paper.updated_at or paper.created_at)
+        return {"hr_working_papers": papers, "hr_wp_clients": clients, "hr_wp_preparers": preparers,
+            "hr_wp_exceptions": exceptions, "hr_wp_documents": documents, "hr_wp_history": history,
+            "hr_wp_submitted_at": submitted_at}
+
+    @application.get("/dbms/hr/working-papers/review", response_class=HTMLResponse)
+    def dbms_hr_working_paper_review(request: Request, session: Session = Depends(db_session),
+                                     user: User = Depends(require_partner)):
+        review_data = partner_hr_working_paper_queue(session, user)
+        return templates.TemplateResponse(request, "hr_working_papers_review.html", {"user": user, **review_data})
+
+    @application.post("/dbms/hr/working-papers/{paper_id}/review")
+    async def dbms_hr_working_paper_review_decision(paper_id: int, request: Request,
+            decision: str = Form(...), comments: str = Form(""), session: Session = Depends(db_session),
+            user: User = Depends(require_partner)):
+        paper = session.get(HrWorkingPaper, paper_id)
+        if paper is None or paper.review_status != "submitted":
+            raise HTTPException(status_code=404, detail="No submitted working paper is available for review.")
+        if assigned_client(session, user, paper.client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement is assigned for this client.")
+        if paper.prepared_by == user.id:
+            raise HTTPException(status_code=403, detail="An independent reviewer must review this working paper.")
+        if decision not in {"approved", "returned"} or (decision == "returned" and not comments.strip()):
+            raise HTTPException(status_code=422, detail="Choose approve or return; returned papers require review comments.")
+        begin_write(session)
+        safe_comments = scan_text(comments.strip()).redacted_text
+        paper.review_status, paper.reviewer_id = decision, user.id
+        paper.review_comments = safe_comments
+        paper.updated_at = utc_now()
+        audit_event(session, user.id, "dbms_hr_working_paper_reviewed", {
+            "working_paper_id": paper.working_paper_id, "client_id": paper.client_id,
+            "decision": decision, "comments": safe_comments,
+        })
+        return RedirectResponse("/approvals#hr-working-papers", status_code=303)
+
+    def dbms_hr_run_data(session: Session, user: User, client_id: int, office_start: str,
+                         office_end: str, weekdays: list[str]):
+        evidence, documents = dbms_hr_inputs(session, user, client_id)
+        if not any(text.strip() for text in evidence.values()):
+            raise HTTPException(status_code=409, detail="Upload at least one HR evidence CSV before running checks.")
+        try:
+            selected_days = tuple(int(day) for day in weekdays)
+            findings = run_hr_caats(evidence, office_start=office_start, office_end=office_end,
+                                    weekdays=selected_days)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        return evidence, documents, findings, selected_days
+
+    def hr_exception_id(finding) -> str:
+        identity = "\0".join((finding.rule, finding.evidence_category, finding.evidence))
+        return "HRX-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16].upper()
+
+    def persist_hr_exceptions(session: Session, user: User, client_id: int, findings, documents):
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        if engagement_id is None:
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        for finding in findings:
+            exception_id = hr_exception_id(finding)
+            record = session.scalar(select(HrAuditException).where(
+                HrAuditException.engagement_id == engagement_id, HrAuditException.exception_id == exception_id))
+            if record is None:
+                record = HrAuditException(exception_id=exception_id, engagement_id=engagement_id, client_id=client_id,
+                    rule=finding.rule, title=finding.title, risk_level=finding.risk_level,
+                    description=finding.evidence, recommendation=finding.recommendation,
+                    evidence_category=finding.evidence_category,
+                    source_document_id=documents.get(finding.evidence_category).id if documents.get(finding.evidence_category) else None,
+                    employee_reference=finding.involved_person_id or "")
+                session.add(record)
+            else:
+                record.rule, record.title, record.risk_level = finding.rule, finding.title, finding.risk_level
+                record.description, record.recommendation = finding.evidence, finding.recommendation
+                record.evidence_category = finding.evidence_category
+                record.source_document_id = documents.get(finding.evidence_category).id if documents.get(finding.evidence_category) else None
+                record.employee_reference = finding.involved_person_id or ""
+                record.updated_at = utc_now()
+        return engagement_id
+
+    @application.post("/dbms/hr/run", response_class=HTMLResponse)
+    def dbms_hr_run(request: Request, client_id: int = Form(...), office_start: str = Form("09:00"),
+                    office_end: str = Form("18:00"), weekdays: list[str] = Form(["0", "1", "2", "3", "4"]),
+                    session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        try:
+            _, evidence_documents, findings, selected_days = dbms_hr_run_data(
+                session, user, client_id, office_start, office_end, weekdays)
+        except HTTPException as exc:
+            if exc.status_code in {409, 422}:
+                return render_dbms_hr(request, session, user, client_id=client_id, error=exc.detail,
+                    office_start=office_start, office_end=office_end, status_code=exc.status_code)
+            raise
+        begin_write(session)
+        persist_hr_exceptions(session, user, client_id, findings, evidence_documents)
+        audit_event(session, user.id, "dbms_hr_caats_run", {
+            "client_id": client_id, "finding_count": len(findings),
+            "rules": sorted({finding.rule for finding in findings}),
+        })
+        return render_dbms_hr(request, session, user, client_id=client_id, findings=findings,
+            office_start=office_start, office_end=office_end, weekdays=selected_days)
+
+    @application.post("/dbms/hr/findings/save")
+    async def dbms_hr_save_finding(request: Request, client_id: int = Form(...), exception_id: str = Form(...),
+            title: str = Form(""), criteria: str = Form(""), condition: str = Form(""), cause: str = Form(""),
+            effect: str = Form(""), risk_rating: str = Form("Medium"), recommendation: str = Form(""),
+            management_response: str = Form(""), responsible_person: str = Form(""),
+            target_completion_date: str = Form(""), finding_row_id: int | None = Form(None),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_hr_finding_save", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        exception = session.scalar(select(HrAuditException).where(HrAuditException.engagement_id == engagement.id,
+            HrAuditException.exception_id == exception_id))
+        if exception is None or exception.classification != "confirmed_control_deficiency":
+            raise HTTPException(status_code=409, detail="Only an exception explicitly confirmed as a control deficiency can have a formal finding.")
+        paper = session.scalar(select(HrWorkingPaper).where(HrWorkingPaper.engagement_id == engagement.id,
+            HrWorkingPaper.exception_record_id == exception.id))
+        if paper is None or paper.review_status not in {"submitted", "approved"} or paper.conclusion_type != "control_deficiency":
+            raise HTTPException(status_code=409, detail="A complete working paper concluding control deficiency must be submitted for or receive partner review first.")
+        finding = session.get(HrAuditFinding, finding_row_id) if finding_row_id else session.scalar(select(HrAuditFinding).where(
+            HrAuditFinding.engagement_id == engagement.id, HrAuditFinding.working_paper_id == paper.id))
+        if finding_row_id and (finding is None or finding.engagement_id != engagement.id or finding.working_paper_id != paper.id):
+            raise HTTPException(status_code=404, detail="The formal finding is not available in this engagement.")
+        if finding and finding.report_draft_id is not None:
+            raise HTTPException(status_code=409, detail="A finding linked to a report snapshot is locked; revise the report through My Drafts.")
+        if risk_rating not in {"High", "Medium", "Low"}:
+            raise HTTPException(status_code=422, detail="Risk rating must be High, Medium or Low.")
+        parsed_due_date = None
+        if target_completion_date.strip():
+            try:
+                parsed_due_date = date.fromisoformat(target_completion_date)
+            except ValueError:
+                raise HTTPException(status_code=422, detail="Enter a valid target completion date.") from None
+        safe_fields = {key: scan_text(value.strip()).redacted_text for key, value in {
+            "title": title, "criteria": criteria, "condition": condition, "cause": cause, "effect": effect,
+            "recommendation": recommendation, "management_response": management_response,
+            "responsible_person": responsible_person,
+        }.items()}
+        references = json.loads(paper.evidence_references_json)
+        if not references or any(session.get(Document, ref["document_id"]) is None for ref in references):
+            raise HTTPException(status_code=409, detail="The working paper evidence references are no longer available.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        if finding is None:
+            finding = HrAuditFinding(finding_id=f"HAF-{client_id}-{uuid4().hex[:10].upper()}",
+                engagement_id=engagement.id, client_id=client_id, exception_record_id=exception.id,
+                exception_id=exception.exception_id, working_paper_id=paper.id,
+                audit_area=paper.audit_area, supporting_evidence_json=json.dumps(references), prepared_by=user.id)
+            session.add(finding)
+        finding.title = safe_fields["title"]
+        finding.criteria, finding.condition = safe_fields["criteria"], safe_fields["condition"]
+        finding.cause, finding.effect = safe_fields["cause"], safe_fields["effect"]
+        finding.risk_rating, finding.recommendation = risk_rating, safe_fields["recommendation"]
+        finding.management_response, finding.responsible_person = safe_fields["management_response"], safe_fields["responsible_person"]
+        finding.target_completion_date = parsed_due_date
+        finding.supporting_evidence_json = json.dumps(references)
+        finding.updated_at = utc_now()
+        session.flush()
+        audit_event(session, user.id, "dbms_hr_finding_saved", {"finding_id": finding.finding_id,
+            "exception_id": exception_id, "working_paper_id": paper.working_paper_id,
+            "client_id": client_id, "status": finding.status})
+        return RedirectResponse(f"/dbms/hr?client_id={client_id}&notice=finding_saved#hr-findings", status_code=303)
+
+    @application.post("/dbms/hr/report")
+    async def dbms_hr_report(client_id: int = Form(...), finding_ids: list[int] = Form([]),
+                             session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_hr_report", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        if not finding_ids:
+            raise HTTPException(status_code=422, detail="Select at least one complete formal finding for the report.")
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        selected = list(session.scalars(select(HrAuditFinding).where(HrAuditFinding.id.in_(set(finding_ids)),
+            HrAuditFinding.engagement_id == engagement_id, HrAuditFinding.client_id == client_id)))
+        if len(selected) != len(set(finding_ids)):
+            raise HTTPException(status_code=404, detail="A selected finding is unavailable in this engagement.")
+        citations, lines = {}, []
+        for item in selected:
+            exception = session.get(HrAuditException, item.exception_record_id)
+            paper = session.get(HrWorkingPaper, item.working_paper_id)
+            required = (item.title, item.criteria, item.condition, item.cause, item.effect, item.recommendation,
+                        item.management_response, item.responsible_person, item.target_completion_date)
+            if (exception is None or exception.classification != "confirmed_control_deficiency"
+                    or paper is None or paper.conclusion_type != "control_deficiency"
+                    or paper.review_status not in {"submitted", "approved"} or any(not value for value in required)):
+                raise HTTPException(status_code=409, detail=f"Finding {item.finding_id} is incomplete or no longer supported by a confirmed exception and reviewed working paper.")
+            if not re.fullmatch(r"(?:STAFF-[0-9]{3}|ROLE-[A-Z0-9_-]{2,24})", item.responsible_person):
+                raise HTTPException(status_code=422, detail=f"Finding {item.finding_id} needs a named synthetic responsible person.")
+            if item.responsible_person == exception.employee_reference:
+                raise HTTPException(status_code=422, detail="The person involved in the exception cannot be its responsible owner.")
+            if item.risk_rating not in {"High", "Medium", "Low"}:
+                raise HTTPException(status_code=422, detail="A finding has an invalid risk rating.")
+            evidence_refs = json.loads(item.supporting_evidence_json)
+            citation_refs = []
+            for ref in evidence_refs:
+                doc = session.get(Document, ref["document_id"])
+                if doc is None or doc.client_id != client_id or doc.service_line != "audit":
+                    raise HTTPException(status_code=409, detail=f"Evidence for finding {item.finding_id} is unavailable or out of scope.")
+                if doc.id not in citations:
+                    path = (storage_root / doc.storage_path).resolve()
+                    if storage_root.resolve() not in path.parents or not path.is_file():
+                        raise HTTPException(status_code=409, detail=f"Evidence document DOC-{doc.id} is unavailable.")
+                    citations[doc.id] = DraftCitation(document_id=doc.id, chunk_id=f"D{doc.id}:C0",
+                        source_excerpt=path.read_text(encoding="utf-8")[:5000])
+                citation_refs.append(f"[{citations[doc.id].chunk_id}]")
+            citation_text = " ".join(citation_refs)
+            fields = [f"Finding {item.finding_id}: {item.title}", f"Criteria: {item.criteria}",
+                f"Condition: {item.condition}", f"Cause: {item.cause}", f"Effect: {item.effect}",
+                f"Risk rating: {item.risk_rating}", f"Recommendation: {item.recommendation}",
+                f"Management response: {item.management_response}", f"Responsible person: {item.responsible_person}",
+                f"Target completion date: {item.target_completion_date.isoformat()}",
+                f"Working paper: {paper.working_paper_id}"]
+            lines.append("; ".join(re.sub(r"\s+", " ", field).strip() for field in fields) + f" {citation_text}")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        draft = Draft(client_id=client_id, service_line="audit", draft_type="dbms_hr_caat_report",
+            content="\n".join(lines), status="draft", prepared_by=user.id)
+        session.add(draft)
+        session.flush()
+        for citation in citations.values():
+            citation.draft_id = draft.id
+            session.add(citation)
+        for item in selected:
+            item.status, item.report_draft_id, item.updated_at = "included", draft.id, utc_now()
+        audit_event(session, user.id, "dbms_hr_formal_report_created", {"draft_id": draft.id,
+            "client_id": client_id, "finding_ids": [item.finding_id for item in selected],
+            "evidence_document_ids": sorted(citations)})
+        return RedirectResponse(f"/drafts#draft-{draft.id}", status_code=303)
+
+    def dbms_purchase_inputs(session: Session, user: User, client_id: int):
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_purchase", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        rows = session.execute(
+            select(DbmsEvidence, Document).join(Document, Document.id == DbmsEvidence.document_id)
+            .where(DbmsEvidence.client_id == client_id, Document.service_line == "audit", DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES))
+            .order_by(DbmsEvidence.id)
+        ).all()
+        root = storage_root.resolve()
+        evidence, documents = {}, {}
+        for evidence_record, document in rows:
+            path = (storage_root / document.storage_path).resolve()
+            if root not in path.parents or not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            evidence[evidence_record.evidence_category] = text
+            documents[evidence_record.evidence_category] = document
+        return evidence, documents
+
+    DBMS_PURCHASE_SUBACTIVITIES = (
+        ("supplier_setup", "Supplier setup", ("purchase_suppliers", "purchase_approvals")),
+        ("order_and_receipt", "Purchase orders and goods received", ("purchase_orders", "purchase_grns")),
+        ("invoice_and_payment", "Invoices and payments", ("purchase_invoices", "purchase_payments", "purchase_approvals")),
+        ("access_and_changes", "Database access and changes", ("purchase_database_users", "purchase_change_log")),
+    )
+
+    def render_dbms_purchase(request: Request, session: Session, user: User, *, client_id: int | None = None,
+                       findings=None, office_start="09:00", office_end="18:00", weekdays=(0, 1, 2, 3, 4),
+                       error=None, notice=None, status_code=200):
+        choices = user_engagement_choices(session, user)
+        if client_id is None and choices:
+            client_id = choices[0]["client_id"]
+        if client_id is not None:
+            if not any(choice["client_id"] == client_id and choice["service_line"] == "audit" for choice in choices):
+                raise HTTPException(status_code=403, detail="Choose an assigned Audit engagement.")
+            evidence, documents = dbms_purchase_inputs(session, user, client_id)
+        else:
+            evidence, documents = {}, {}
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active")) if client_id is not None else None
+        plan = session.scalar(select(PurchaseAuditPlan).where(PurchaseAuditPlan.engagement_id == engagement.id)) if engagement else None
+        exceptions = list(session.scalars(select(PurchaseAuditException).where(
+            PurchaseAuditException.engagement_id == engagement.id
+        ).order_by(PurchaseAuditException.created_at, PurchaseAuditException.id))) if engagement else []
+        working_papers = list(session.scalars(select(PurchaseWorkingPaper).where(
+            PurchaseWorkingPaper.engagement_id == engagement.id
+        ).order_by(PurchaseWorkingPaper.created_at.desc()))) if engagement else []
+        formal_findings = list(session.scalars(select(PurchaseAuditFinding).where(
+            PurchaseAuditFinding.engagement_id == engagement.id
+        ).order_by(PurchaseAuditFinding.created_at.desc()))) if engagement else []
+        formal_by_paper = {item.working_paper_id: item for item in formal_findings}
+        purchase_reports = list(session.scalars(select(PurchaseAuditReport).where(
+            PurchaseAuditReport.engagement_id == engagement.id
+        ).order_by(PurchaseAuditReport.created_at.desc()))) if engagement else []
+        purchase_report_drafts = {item.draft_id: session.get(Draft, item.draft_id) for item in purchase_reports}
+        finding_evidence_refs = {}
+        for item in formal_findings:
+            try:
+                finding_evidence_refs[item.id] = json.loads(item.supporting_evidence_json)
+            except (TypeError, ValueError):
+                finding_evidence_refs[item.id] = []
+        exceptions_by_id = {item.exception_id: item for item in exceptions}
+        paper_documents, paper_evidence_ids = {}, {}
+        for paper in working_papers:
+            refs = json.loads(paper.evidence_references_json)
+            paper_evidence_ids[paper.id] = {ref["document_id"] for ref in refs}
+            paper_documents[paper.id] = [document for ref in refs
+                if (document := session.scalar(select(Document).join(DbmsEvidence,
+                    DbmsEvidence.document_id == Document.id).where(Document.id == ref["document_id"],
+                    Document.client_id == paper.client_id, Document.service_line == "audit",
+                    DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES)))) is not None]
+        working_paper_history = {paper.working_paper_id: [] for paper in working_papers}
+        if working_papers:
+            for log, actor_name in session.execute(select(AuditLog, User.username).outerjoin(User,
+                    User.id == AuditLog.actor_user_id).where(AuditLog.event_type.in_(
+                    ("dbms_purchase_working_paper_saved", "dbms_purchase_working_paper_submitted",
+                     "dbms_purchase_working_paper_reviewed"))).order_by(AuditLog.created_at, AuditLog.id)).all():
+                try:
+                    metadata = json.loads(log.metadata_json)
+                except (TypeError, ValueError):
+                    continue
+                paper_ref = metadata.get("working_paper_id")
+                if paper_ref not in working_paper_history or metadata.get("engagement_id") != engagement.id:
+                    continue
+                if log.event_type == "dbms_purchase_working_paper_submitted":
+                    action = "Resubmitted" if working_paper_history[paper_ref] else "Submitted"
+                elif log.event_type == "dbms_purchase_working_paper_reviewed":
+                    action = str(metadata.get("decision", "reviewed")).title()
+                else:
+                    action = "Saved"
+                working_paper_history[paper_ref].append({"action": action, "actor": actor_name or "Unknown user",
+                    "created_at": log.created_at, "comments": metadata.get("comments", "")})
+        exception_history = {item.exception_id: [] for item in exceptions}
+        if engagement and exceptions:
+            exception_ids = set(exception_history)
+            for log, actor_name in session.execute(select(AuditLog, User.username).outerjoin(User,
+                    User.id == AuditLog.actor_user_id).where(
+                    AuditLog.event_type == "dbms_purchase_exception_investigated"
+                ).order_by(AuditLog.created_at, AuditLog.id)).all():
+                try:
+                    metadata = json.loads(log.metadata_json)
+                except (TypeError, ValueError):
+                    continue
+                exception_id = metadata.get("exception_id")
+                if metadata.get("engagement_id") != engagement.id or exception_id not in exception_ids:
+                    continue
+                exception_history[exception_id].append({"actor": actor_name or "Unknown user",
+                    "created_at": log.created_at, "previous_classification": metadata.get("previous_classification"),
+                    "classification": metadata.get("classification")})
+        corroborating_documents = list(session.scalars(select(Document).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+            .where(DbmsEvidence.client_id == client_id, Document.service_line == "audit",
+                   DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES))
+            .order_by(Document.created_at.desc()))) if client_id is not None else []
+        plan_risks = json.loads(plan.risks_json) if plan else []
+        plan_programme = json.loads(plan.audit_programme_json) if plan else []
+        plan_evidence_requirements = json.loads(plan.evidence_requirements_json) if plan else []
+        checklist = [
+            {"key": key, "title": title, "categories": categories,
+             "received": all(category in documents for category in categories)}
+            for key, title, categories in DBMS_PURCHASE_SUBACTIVITIES
+        ]
+        required = [{"key": key, "label": DBMS_PURCHASE_CATEGORIES[key], "received": key in documents,
+                     "document": documents.get(key)} for key in DBMS_PURCHASE_CATEGORIES]
+        changes = []
+        change_text = evidence.get("purchase_change_log", "")
+        if change_text:
+            try:
+                changes = list(csv.DictReader(change_text.lstrip("\ufeff").splitlines()))
+            except (csv.Error, UnicodeError):
+                changes = []
+        return templates.TemplateResponse(request, "dbms_hr.html", {
+            "user": user, "choices": choices, "client_id": client_id, "checklist": checklist,
+            "exceptions": exceptions, "corroborating_documents": corroborating_documents,
+            "exception_history": exception_history,
+            "exceptions_by_id": exceptions_by_id, "working_papers": working_papers,
+            "paper_documents": paper_documents, "paper_evidence_ids": paper_evidence_ids,
+            "working_paper_history": working_paper_history,
+            "formal_findings": formal_findings, "formal_by_paper": formal_by_paper,
+            "finding_evidence_refs": finding_evidence_refs,
+            "purchase_reports": purchase_reports, "purchase_report_drafts": purchase_report_drafts,
+            "plan": plan, "plan_risks": plan_risks, "plan_programme": plan_programme,
+            "plan_evidence_requirements": plan_evidence_requirements,
+            "required": required, "findings": findings, "report_findings": findings, "changes": changes,
+            "office_start": office_start, "office_end": office_end, "weekdays": weekdays,
+            "error": error, "notice": notice, "area_title": "Purchase", "area_slug": "purchase",
+            "sample_names": {"purchase_suppliers": "supplier_master.csv", "purchase_orders": "purchase_orders.csv", "purchase_grns": "goods_received_notes.csv", "purchase_invoices": "supplier_invoices.csv", "purchase_payments": "payments.csv", "purchase_database_users": "purchase_database_users.csv", "purchase_change_log": "purchase_change_log.csv", "purchase_approvals": "approval_list.csv"},
+        }, status_code=status_code)
+
+    @application.get("/dbms/purchase", response_class=HTMLResponse)
+    def dbms_purchase_page(request: Request, client_id: int | None = None,
+                     session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        return render_dbms_purchase(request, session, user, client_id=client_id,
+                              notice=request.query_params.get("notice"))
+
+    @application.post("/dbms/purchase/plan")
+    def dbms_purchase_save_plan(client_id: int = Form(...), period_start: date = Form(...), period_end: date = Form(...),
+            objectives: str = Form(...), scope: str = Form(...), criteria: str = Form(...), risks: str = Form(...),
+            audit_programme: str = Form(...), evidence_requirements: str = Form(...),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if period_end < period_start:
+            raise HTTPException(status_code=422, detail="Audit period end must not precede its start.")
+        values = [scan_text(value.strip()).redacted_text for value in (objectives, scope, criteria)]
+        if any(not value for value in values):
+            raise HTTPException(status_code=422, detail="Complete objectives, scope and criteria.")
+        risk_rows = []
+        for line_number, line in enumerate(risks.splitlines(), 1):
+            parts = [part.strip() for part in line.split("|", 3)]
+            if len(parts) != 4 or any(not part for part in parts):
+                raise HTTPException(status_code=422, detail=f"Risk line {line_number}: use risk | likelihood | impact | expected control.")
+            if parts[1].title() not in {"Low", "Medium", "High"} or parts[2].title() not in {"Low", "Medium", "High"}:
+                raise HTTPException(status_code=422, detail=f"Risk line {line_number}: likelihood and impact must be Low, Medium or High.")
+            risk_rows.append({"risk": scan_text(parts[0]).redacted_text, "likelihood": parts[1].title(),
+                "impact": parts[2].title(), "expected_control": scan_text(parts[3]).redacted_text})
+        programme = [scan_text(line.strip()).redacted_text for line in audit_programme.splitlines() if line.strip()]
+        required_evidence = [scan_text(line.strip()).redacted_text for line in evidence_requirements.splitlines() if line.strip()]
+        if not risk_rows or not programme or not required_evidence:
+            raise HTTPException(status_code=422, detail="Enter at least one risk, planned procedure and evidence requirement.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        if engagement is None:
+            raise HTTPException(status_code=403, detail="No active Purchase audit engagement is assigned to this user.")
+        plan = session.scalar(select(PurchaseAuditPlan).where(PurchaseAuditPlan.engagement_id == engagement.id))
+        created = plan is None
+        if created:
+            plan = PurchaseAuditPlan(engagement_id=engagement.id, client_id=client_id, prepared_by=user.id,
+                audit_period_start=period_start, audit_period_end=period_end, objectives=values[0], scope=values[1],
+                criteria=values[2], risks_json=json.dumps(risk_rows), audit_programme_json=json.dumps(programme),
+                evidence_requirements_json=json.dumps(required_evidence))
+            session.add(plan)
+            session.flush()
+        else:
+            plan.audit_period_start, plan.audit_period_end = period_start, period_end
+            plan.objectives, plan.scope, plan.criteria = values
+            plan.risks_json, plan.audit_programme_json = json.dumps(risk_rows), json.dumps(programme)
+            plan.evidence_requirements_json, plan.prepared_by = json.dumps(required_evidence), user.id
+            plan.updated_at = utc_now()
+        audit_event(session, user.id, "dbms_purchase_plan_created" if created else "dbms_purchase_plan_updated", {
+            "plan_id": plan.id, "client_id": client_id, "engagement_id": engagement.id,
+            "risk_count": len(risk_rows), "programme_steps": len(programme),
+            "evidence_requirements": len(required_evidence),
+        })
+        return RedirectResponse(f"/dbms/purchase?client_id={client_id}&notice=plan_saved#purchase-planning", status_code=303)
+
+    @application.post("/dbms/purchase/exception/investigate")
+    def dbms_purchase_investigate_exception(client_id: int = Form(...), exception_id: str = Form(...),
+            classification: str = Form(...), investigation_notes: str = Form(...),
+            management_explanation: str = Form(""), corroborating_document_id: int | None = Form(None),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        allowed = {"cleared", "confirmed_control_deficiency", "unresolved_evidence_gap"}
+        if classification not in allowed:
+            raise HTTPException(status_code=422, detail="Select a valid auditor investigation classification.")
+        safe_notes = scan_text(investigation_notes.strip()).redacted_text
+        safe_explanation = scan_text(management_explanation.strip()).redacted_text
+        if not safe_notes:
+            raise HTTPException(status_code=422, detail="Record auditor investigation notes before saving.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_purchase_exception_investigation", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Purchase Audit engagement for this client.")
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        exception = session.scalar(select(PurchaseAuditException).where(
+            PurchaseAuditException.engagement_id == engagement_id,
+            PurchaseAuditException.client_id == client_id,
+            PurchaseAuditException.exception_id == exception_id,
+        ))
+        if exception is None:
+            raise HTTPException(status_code=404, detail="This exception is not available in the assigned engagement.")
+        corroborating = None
+        if corroborating_document_id is not None:
+            corroborating = session.scalar(select(Document).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+                .where(Document.id == corroborating_document_id, Document.client_id == client_id,
+                    Document.service_line == "audit", DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES)))
+            if corroborating is None:
+                raise HTTPException(status_code=422, detail="Choose Purchase evidence from this engagement.")
+        if classification == "confirmed_control_deficiency":
+            if exception.classification == "unresolved_evidence_gap" and corroborating is None:
+                raise HTTPException(status_code=422, detail="Attach corroborating Purchase evidence before changing an unresolved gap to a confirmed deficiency.")
+            if exception.source_document_id is None and corroborating is None:
+                raise HTTPException(status_code=422, detail="A confirmed deficiency requires linked source or corroborating evidence.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="The Purchase Audit engagement is no longer active.")
+        previous_classification = exception.classification
+        exception.classification = classification
+        exception.investigation_notes = safe_notes
+        exception.management_explanation = safe_explanation
+        exception.corroborating_document_id = corroborating_document_id
+        exception.investigated_by = user.id
+        exception.updated_at = utc_now()
+        audit_event(session, user.id, "dbms_purchase_exception_investigated", {
+            "exception_id": exception.exception_id, "client_id": client_id, "engagement_id": engagement_id,
+            "previous_classification": previous_classification, "classification": classification,
+            "source_document_id": exception.source_document_id,
+            "corroborating_document_id": corroborating_document_id,
+        })
+        return RedirectResponse(f"/dbms/purchase?client_id={client_id}&notice=investigation_saved#purchase-exceptions", status_code=303)
+
+    @application.post("/dbms/purchase/working-papers/save")
+    def dbms_purchase_save_working_paper(client_id: int = Form(...), exception_id: str = Form(...),
+            title: str = Form(""), audit_objective: str = Form(""), identified_risk: str = Form(""),
+            procedure_performed: str = Form(""), population_details: str = Form(""), sample_details: str = Form(""),
+            test_results: str = Form(""), auditor_observations: str = Form(""), conclusion: str = Form(""),
+            conclusion_type: str = Form(""), paper_id: int | None = Form(None),
+            submit_for_review: bool = Form(False), additional_evidence_ids: list[int] = Form([]),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_purchase_working_paper", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Purchase Audit engagement for this client.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        plan = session.scalar(select(PurchaseAuditPlan).where(PurchaseAuditPlan.engagement_id == engagement.id))
+        exception = session.scalar(select(PurchaseAuditException).where(
+            PurchaseAuditException.engagement_id == engagement.id, PurchaseAuditException.exception_id == exception_id))
+        if plan is None:
+            raise HTTPException(status_code=409, detail="Save the Purchase audit plan before preparing working papers.")
+        if exception is None or exception.classification is None:
+            raise HTTPException(status_code=409, detail="Investigate and classify the Purchase exception before preparing a working paper.")
+        paper = session.get(PurchaseWorkingPaper, paper_id) if paper_id else session.scalar(select(PurchaseWorkingPaper).where(
+            PurchaseWorkingPaper.engagement_id == engagement.id, PurchaseWorkingPaper.exception_record_id == exception.id))
+        if paper_id and (paper is None or paper.engagement_id != engagement.id or paper.exception_record_id != exception.id):
+            raise HTTPException(status_code=404, detail="The working paper is not available in this engagement.")
+        if paper and paper.review_status in {"submitted", "approved"}:
+            raise HTTPException(status_code=409, detail="Submitted or approved working papers cannot be edited.")
+        allowed_conclusions = {"pending", "no_control_deficiency", "control_deficiency", "unresolved_evidence_gap"}
+        if conclusion_type and conclusion_type not in allowed_conclusions:
+            raise HTTPException(status_code=422, detail="Select a valid Purchase working-paper conclusion.")
+        conclusion_map = {
+            "cleared": {"no_control_deficiency", "unresolved_evidence_gap"},
+            "confirmed_control_deficiency": {"control_deficiency", "unresolved_evidence_gap"},
+            "unresolved_evidence_gap": {"unresolved_evidence_gap"},
+        }
+        source_document_id = exception.source_document_id
+        corroborating_document_id = exception.corroborating_document_id
+        evidence_ids = {doc_id for doc_id in (source_document_id, corroborating_document_id) if doc_id is not None}
+        for document_id in sorted(set(additional_evidence_ids)):
+            linked = session.scalar(select(Document.id).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+                .where(Document.id == document_id, Document.client_id == client_id, Document.service_line == "audit",
+                    DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES),
+                    DbmsEvidence.created_by == engagement.user_id))
+            if linked is None:
+                raise HTTPException(status_code=422, detail="Working-paper evidence must be Purchase evidence from this engagement.")
+            evidence_ids.add(document_id)
+        evidence_refs = [{"document_id": doc_id, "reference": f"DOC-{doc_id}"} for doc_id in sorted(evidence_ids)]
+        for document_id in evidence_ids:
+            in_scope = session.scalar(select(Document.id).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+                .where(Document.id == document_id, Document.client_id == client_id, Document.service_line == "audit",
+                    DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES),
+                    DbmsEvidence.created_by == engagement.user_id))
+            if in_scope is None:
+                raise HTTPException(status_code=422, detail="Every working-paper evidence reference must belong to the assigned Purchase engagement.")
+        if submit_for_review:
+            required = {"title": title, "audit_objective": audit_objective, "identified_risk": identified_risk,
+                "procedure_performed": procedure_performed, "test_results": test_results,
+                "auditor_observations": auditor_observations, "conclusion": conclusion}
+            if any(not value.strip() for value in required.values()):
+                raise HTTPException(status_code=422, detail="Complete the title, objective, risk, procedure, test results, observations and conclusion before submission.")
+            if not evidence_refs:
+                raise HTTPException(status_code=422, detail="A submitted working paper must cite same-engagement Purchase evidence.")
+            if conclusion_type not in conclusion_map[exception.classification]:
+                raise HTTPException(status_code=422, detail="The working-paper conclusion must agree with the investigated exception classification.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="The Purchase Audit engagement is no longer active.")
+        created = paper is None
+        if created:
+            paper = PurchaseWorkingPaper(working_paper_id=f"PWP-{engagement.id}-{uuid4().hex[:10].upper()}",
+                engagement_id=engagement.id, client_id=client_id, plan_id=plan.id,
+                exception_record_id=exception.id, exception_id=exception.exception_id, prepared_by=user.id,
+                title="", audit_objective="", identified_risk="", procedure_performed="",
+                evidence_references_json="[]", test_results="", auditor_observations="",
+                conclusion="", conclusion_type="pending")
+            session.add(paper)
+        values = {"title": title, "audit_objective": audit_objective, "identified_risk": identified_risk,
+            "procedure_performed": procedure_performed, "population_details": population_details,
+            "sample_details": sample_details, "test_results": test_results,
+            "auditor_observations": auditor_observations, "conclusion": conclusion}
+        for name, value in values.items():
+            setattr(paper, name, scan_text(value.strip()).redacted_text)
+        paper.source_document_id = source_document_id
+        paper.corroborating_document_id = corroborating_document_id
+        paper.evidence_references_json = json.dumps(evidence_refs)
+        paper.conclusion_type = conclusion_type or paper.conclusion_type or "pending"
+        paper.prepared_by, paper.prepared_at, paper.updated_at = user.id, utc_now(), utc_now()
+        if paper.review_status == "returned":
+            paper.review_status = "draft"
+        if submit_for_review:
+            paper.review_status = "submitted"
+        session.flush()
+        review_cycle = 1
+        if submit_for_review:
+            prior_returns = session.scalar(select(func.count(AuditLog.id)).where(
+                AuditLog.event_type == "dbms_purchase_working_paper_reviewed",
+                AuditLog.metadata_json.like(f'%"working_paper_id": "{paper.working_paper_id}"%'),
+                AuditLog.metadata_json.like('%"decision": "returned"%')))
+            review_cycle = int(prior_returns or 0) + 1
+        audit_event(session, user.id, "dbms_purchase_working_paper_submitted" if submit_for_review else "dbms_purchase_working_paper_saved", {
+            "working_paper_id": paper.working_paper_id, "client_id": client_id, "engagement_id": engagement.id,
+            "exception_id": exception_id, "review_status": paper.review_status,
+            "evidence_document_ids": sorted(evidence_ids), "created": created,
+            **({"review_cycle": review_cycle} if submit_for_review else {}),
+        })
+        return RedirectResponse(f"/dbms/purchase?client_id={client_id}&notice=working_paper_saved#purchase-working-papers", status_code=303)
+
+    @application.post("/dbms/purchase/working-papers/{paper_id}/review")
+    def dbms_purchase_review_working_paper(paper_id: int, decision: str = Form(...), comments: str = Form(""),
+            session: Session = Depends(db_session), user: User = Depends(require_partner)):
+        paper = session.get(PurchaseWorkingPaper, paper_id)
+        if paper is None or paper.review_status != "submitted":
+            raise HTTPException(status_code=404, detail="No submitted Purchase working paper is available for review.")
+        if paper.prepared_by == user.id:
+            raise HTTPException(status_code=403, detail="An independent partner must review this working paper.")
+        assigned_engagement = session.scalar(select(Engagement).where(Engagement.id == paper.engagement_id,
+            Engagement.review_partner_id == user.id, Engagement.client_id == paper.client_id,
+            Engagement.service_line == "audit", Engagement.status == "active"))
+        if assigned_engagement is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement is assigned for this Purchase client.")
+        if decision not in {"approved", "returned"} or (decision == "returned" and not comments.strip()):
+            raise HTTPException(status_code=422, detail="Choose approve or return; returned working papers require comments.")
+        if decision == "approved":
+            exception = session.scalar(select(PurchaseAuditException).where(
+                PurchaseAuditException.id == paper.exception_record_id,
+                PurchaseAuditException.engagement_id == paper.engagement_id,
+                PurchaseAuditException.exception_id == paper.exception_id))
+            plan = session.scalar(select(PurchaseAuditPlan).where(PurchaseAuditPlan.id == paper.plan_id,
+                PurchaseAuditPlan.engagement_id == paper.engagement_id, PurchaseAuditPlan.client_id == paper.client_id))
+            if exception is None or plan is None:
+                raise HTTPException(status_code=409, detail="The working paper's Purchase plan or exception link is invalid.")
+            conclusion_map = {"cleared": {"no_control_deficiency", "unresolved_evidence_gap"},
+                "confirmed_control_deficiency": {"control_deficiency", "unresolved_evidence_gap"},
+                "unresolved_evidence_gap": {"unresolved_evidence_gap"}}
+            if paper.conclusion_type not in conclusion_map.get(exception.classification, set()):
+                raise HTTPException(status_code=409, detail="The conclusion no longer agrees with the investigated exception classification.")
+            required = (paper.title, paper.audit_objective, paper.identified_risk, paper.procedure_performed,
+                paper.test_results, paper.auditor_observations, paper.conclusion)
+            if any(not value or not value.strip() for value in required):
+                raise HTTPException(status_code=409, detail="Required working-paper content is missing; return it to the auditor for revision.")
+            try:
+                refs = json.loads(paper.evidence_references_json)
+                document_ids = {int(ref["document_id"]) for ref in refs}
+            except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                raise HTTPException(status_code=409, detail="Working-paper evidence references are invalid.") from None
+            for document_id in document_ids:
+                evidence_query = select(Document.id).join(DbmsEvidence, DbmsEvidence.document_id == Document.id).where(
+                    Document.id == document_id, Document.client_id == paper.client_id, Document.service_line == "audit",
+                    DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES),
+                    DbmsEvidence.created_by == assigned_engagement.user_id)
+                if session.scalar(evidence_query) is None:
+                    raise HTTPException(status_code=409, detail="A cited evidence reference is outside this Purchase engagement scope.")
+            if not document_ids:
+                raise HTTPException(status_code=409, detail="An approved working paper must retain at least one valid evidence reference.")
+        begin_write(session)
+        safe_comments = scan_text(comments.strip()).redacted_text
+        paper.review_status, paper.reviewer_id = decision, user.id
+        paper.review_comments, paper.updated_at = safe_comments, utc_now()
+        audit_event(session, user.id, "dbms_purchase_working_paper_reviewed", {
+            "working_paper_id": paper.working_paper_id, "client_id": paper.client_id,
+            "engagement_id": paper.engagement_id, "decision": decision, "comments": safe_comments,
+            "reviewed_at": utc_now().isoformat(),
+        })
+        return RedirectResponse("/approvals#purchase-working-papers", status_code=303)
+
+    @application.post("/dbms/purchase/findings/save")
+    def dbms_purchase_save_finding(client_id: int = Form(...), exception_id: str = Form(...),
+            title: str = Form(""), criteria: str = Form(""), condition: str = Form(""),
+            cause: str = Form(""), effect: str = Form(""), risk_rating: str = Form("Medium"),
+            recommendation: str = Form(""), management_response: str = Form(""),
+            responsible_person: str = Form(""), target_completion_date: str = Form(""),
+            finding_row_id: int | None = Form(None),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if user.role != "audit_staff":
+            raise HTTPException(status_code=403, detail="Only the assigned Audit Staff member can prepare Purchase finding drafts.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_purchase_finding_save", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Purchase Audit engagement for this client.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        plan = session.scalar(select(PurchaseAuditPlan).where(PurchaseAuditPlan.engagement_id == engagement.id,
+            PurchaseAuditPlan.client_id == client_id))
+        exception = session.scalar(select(PurchaseAuditException).where(
+            PurchaseAuditException.engagement_id == engagement.id, PurchaseAuditException.exception_id == exception_id))
+        if plan is None or exception is None or exception.classification != "confirmed_control_deficiency":
+            raise HTTPException(status_code=409, detail="Only a confirmed Purchase control deficiency in this engagement can have a formal finding.")
+        paper = session.scalar(select(PurchaseWorkingPaper).where(
+            PurchaseWorkingPaper.engagement_id == engagement.id,
+            PurchaseWorkingPaper.exception_record_id == exception.id,
+            PurchaseWorkingPaper.plan_id == plan.id,
+            PurchaseWorkingPaper.review_status.in_(("submitted", "approved")),
+            PurchaseWorkingPaper.conclusion_type == "control_deficiency"))
+        if paper is None:
+            raise HTTPException(status_code=409, detail="A submitted or approved Purchase working paper concluding control deficiency is required.")
+        finding = session.get(PurchaseAuditFinding, finding_row_id) if finding_row_id else session.scalar(
+            select(PurchaseAuditFinding).where(PurchaseAuditFinding.engagement_id == engagement.id,
+                PurchaseAuditFinding.exception_record_id == exception.id))
+        if finding_row_id and (finding is None or finding.engagement_id != engagement.id
+                or finding.exception_record_id != exception.id or finding.working_paper_id != paper.id):
+            raise HTTPException(status_code=404, detail="The Purchase finding draft is not available in this engagement.")
+        if finding and finding.report_draft_id is not None:
+            raise HTTPException(status_code=409, detail="A finding linked to a report snapshot cannot be edited.")
+        if risk_rating not in {"High", "Medium", "Low"}:
+            raise HTTPException(status_code=422, detail="Risk rating must be High, Medium or Low.")
+        required = {"title": title, "criteria": criteria, "condition": condition, "cause": cause,
+            "effect": effect, "recommendation": recommendation, "management_response": management_response,
+            "responsible_person": responsible_person, "target_completion_date": target_completion_date}
+        if any(not value.strip() for value in required.values()):
+            raise HTTPException(status_code=422, detail="Complete every required Purchase finding field before saving the draft.")
+        if not re.fullmatch(r"(?:STAFF-[0-9]{3}|ROLE-[A-Z0-9_-]{2,24})", responsible_person):
+            raise HTTPException(status_code=422, detail="Use a synthetic owner ID such as STAFF-001 or ROLE-PURCHASE-01.")
+        if responsible_person == exception.subject_reference:
+            raise HTTPException(status_code=422, detail="The person or role identified in the exception cannot own its corrective action.")
+        try:
+            due_date = date.fromisoformat(target_completion_date)
+        except ValueError:
+            raise HTTPException(status_code=422, detail="Enter a valid target completion date.") from None
+        try:
+            references = json.loads(paper.evidence_references_json)
+            if not isinstance(references, list):
+                raise ValueError
+            document_ids = {int(ref["document_id"]) for ref in references}
+        except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+            raise HTTPException(status_code=409, detail="The working paper's evidence references are invalid.") from None
+        if not document_ids:
+            raise HTTPException(status_code=409, detail="The eligible working paper has no supporting evidence references.")
+        for document_id in document_ids:
+            in_scope = session.scalar(select(Document.id).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+                .where(Document.id == document_id, Document.client_id == client_id,
+                    Document.service_line == "audit", DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES),
+                    DbmsEvidence.created_by == engagement.user_id))
+            if in_scope is None:
+                raise HTTPException(status_code=409, detail="A working-paper evidence reference is outside this Purchase engagement.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="The Purchase Audit engagement is no longer active.")
+        created = finding is None
+        if created:
+            finding = PurchaseAuditFinding(finding_id=f"PAF-{engagement.id}-{uuid4().hex[:10].upper()}",
+                engagement_id=engagement.id, client_id=client_id, plan_id=plan.id,
+                exception_record_id=exception.id, exception_id=exception.exception_id,
+                working_paper_id=paper.id, audit_area=exception.evidence_category,
+                supporting_evidence_json=json.dumps([{"document_id": doc_id, "reference": f"DOC-{doc_id}"}
+                    for doc_id in sorted(document_ids)]), prepared_by=user.id)
+            session.add(finding)
+        for field, value in required.items():
+            if field == "target_completion_date":
+                continue
+            setattr(finding, field, scan_text(value.strip()).redacted_text)
+        finding.risk_rating = risk_rating
+        finding.target_completion_date = due_date
+        finding.working_paper_id = paper.id
+        finding.supporting_evidence_json = json.dumps([{"document_id": doc_id, "reference": f"DOC-{doc_id}"}
+            for doc_id in sorted(document_ids)])
+        finding.prepared_by, finding.updated_at = user.id, utc_now()
+        if not finding.status:
+            finding.status = "draft"
+        session.flush()
+        audit_event(session, user.id, "dbms_purchase_finding_created" if created else "dbms_purchase_finding_updated", {
+            "finding_id": finding.finding_id, "client_id": client_id, "engagement_id": engagement.id,
+            "exception_id": exception.exception_id, "working_paper_id": paper.working_paper_id,
+            "evidence_document_ids": sorted(document_ids), "status": finding.status,
+        })
+        return RedirectResponse(f"/dbms/purchase?client_id={client_id}&notice=finding_saved#purchase-findings", status_code=303)
+
+    def purchase_report_findings(session: Session, engagement: Engagement, finding_ids: list[int], *,
+                                 report_draft_id: int | None = None):
+        """Recheck Purchase finding, working-paper and evidence eligibility for report use."""
+        if not finding_ids or len(set(finding_ids)) != len(finding_ids):
+            raise HTTPException(status_code=422, detail="Select one or more distinct Purchase findings.")
+        findings = list(session.scalars(select(PurchaseAuditFinding).where(
+            PurchaseAuditFinding.id.in_(set(finding_ids)),
+            PurchaseAuditFinding.engagement_id == engagement.id,
+            PurchaseAuditFinding.client_id == engagement.client_id)))
+        if len(findings) != len(set(finding_ids)):
+            raise HTTPException(status_code=404, detail="A selected Purchase finding is outside this engagement.")
+        results = []
+        for finding in findings:
+            plan = session.scalar(select(PurchaseAuditPlan).where(PurchaseAuditPlan.id == finding.plan_id,
+                PurchaseAuditPlan.engagement_id == engagement.id, PurchaseAuditPlan.client_id == engagement.client_id))
+            exception = session.scalar(select(PurchaseAuditException).where(
+                PurchaseAuditException.id == finding.exception_record_id,
+                PurchaseAuditException.engagement_id == engagement.id,
+                PurchaseAuditException.exception_id == finding.exception_id,
+                PurchaseAuditException.classification == "confirmed_control_deficiency"))
+            paper = session.scalar(select(PurchaseWorkingPaper).where(
+                PurchaseWorkingPaper.id == finding.working_paper_id,
+                PurchaseWorkingPaper.engagement_id == engagement.id,
+                PurchaseWorkingPaper.plan_id == finding.plan_id,
+                PurchaseWorkingPaper.exception_record_id == finding.exception_record_id,
+                PurchaseWorkingPaper.review_status.in_(("submitted", "approved")),
+                PurchaseWorkingPaper.conclusion_type == "control_deficiency"))
+            required = (finding.title, finding.criteria, finding.condition, finding.cause, finding.effect,
+                finding.recommendation, finding.management_response, finding.responsible_person,
+                finding.target_completion_date)
+            if plan is None or exception is None or paper is None:
+                raise HTTPException(status_code=409, detail=f"Finding {finding.finding_id} is no longer supported by a confirmed deficiency and eligible working paper.")
+            if any(value is None or (isinstance(value, str) and not value.strip()) for value in required):
+                raise HTTPException(status_code=409, detail=f"Finding {finding.finding_id} is missing required information.")
+            if finding.risk_rating not in {"High", "Medium", "Low"} or not re.fullmatch(
+                    r"(?:STAFF-[0-9]{3}|ROLE-[A-Z0-9_-]{2,24})", finding.responsible_person):
+                raise HTTPException(status_code=409, detail=f"Finding {finding.finding_id} has an invalid risk rating or responsible person.")
+            if report_draft_id is None:
+                if finding.report_draft_id is not None or finding.status != "draft":
+                    raise HTTPException(status_code=409, detail=f"Finding {finding.finding_id} is already linked to a report.")
+            elif finding.report_draft_id != report_draft_id or finding.status != "reported":
+                raise HTTPException(status_code=409, detail=f"Finding {finding.finding_id} is not linked to this report.")
+            try:
+                references = json.loads(finding.supporting_evidence_json)
+                document_ids = {int(ref["document_id"]) for ref in references}
+            except (TypeError, ValueError, KeyError, json.JSONDecodeError):
+                raise HTTPException(status_code=409, detail=f"Finding {finding.finding_id} has invalid evidence references.") from None
+            if not document_ids:
+                raise HTTPException(status_code=409, detail=f"Finding {finding.finding_id} has no supporting evidence citations.")
+            evidence_documents = []
+            for document_id in sorted(document_ids):
+                document = session.execute(select(Document, DbmsEvidence.evidence_category)
+                    .join(DbmsEvidence, DbmsEvidence.document_id == Document.id).where(
+                        Document.id == document_id, Document.client_id == engagement.client_id,
+                        Document.service_line == "audit", DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES),
+                        DbmsEvidence.created_by == engagement.user_id)).first()
+                if document is None:
+                    raise HTTPException(status_code=409, detail=f"Evidence DOC-{document_id} is missing or outside the Purchase engagement.")
+                evidence_documents.append((document[0], document[1]))
+            results.append((finding, plan, exception, paper, evidence_documents))
+        return results
+
+    def purchase_report_citations(results):
+        citations = {}
+        for finding, _plan, exception, paper, documents in results:
+            for document, category in documents:
+                path = (storage_root / document.storage_path).resolve()
+                if storage_root.resolve() not in path.parents or not path.is_file():
+                    raise HTTPException(status_code=409, detail=f"Evidence DOC-{document.id} is unavailable on disk.")
+                excerpt = path.read_text(encoding="utf-8")[:5000]
+                item = citations.setdefault(document.id, {"document": document, "category": category,
+                    "excerpt": excerpt, "finding_ids": set(), "working_papers": set(), "source_references": set()})
+                item["finding_ids"].add(finding.finding_id)
+                item["working_papers"].add(paper.working_paper_id)
+                if exception.subject_reference:
+                    item["source_references"].add(exception.subject_reference)
+        return citations
+
+    def purchase_report_version_citations(results, content: str):
+        citation_data = purchase_report_citations(results)
+        used = cited_references(content)
+        serialized = []
+        for document_id, item in sorted(citation_data.items()):
+            chunk_id = f"D{document_id}:C0"
+            if chunk_id not in used:
+                continue
+            serialized.append({"document_id": document_id, "chunk_id": chunk_id,
+                "source_excerpt": item["excerpt"], "category": item["category"],
+                "filename": item["document"].filename,
+                "finding_ids": sorted(item["finding_ids"]),
+                "working_papers": sorted(item["working_papers"]),
+                "source_references": sorted(item["source_references"])})
+        expected = {document.id for _finding, _plan, _exception, _paper, documents in results
+            for document, _category in documents}
+        included = {item["document_id"] for item in serialized}
+        if expected != included:
+            raise HTTPException(status_code=422, detail="The report must cite every supporting evidence document for each finding.")
+        return serialized
+
+    def purchase_report_content_complete(content: str, results) -> bool:
+        if "Overall audit conclusion:" not in content:
+            return False
+        lines = content.splitlines()
+        finding_lines = [(index, finding.finding_id) for index, line in enumerate(lines)
+            for finding, *_rest in results if line.startswith(f"Finding {finding.finding_id}:")]
+        if len(finding_lines) != len(results):
+            return False
+        for position, (start, finding_id) in enumerate(finding_lines):
+            end = finding_lines[position + 1][0] if position + 1 < len(finding_lines) else len(lines)
+            block = "\n".join(lines[start:end])
+            required_labels = ("Criteria:", "Condition:", "Root cause:", "Effect or potential impact:",
+                "Risk rating:", "Recommendation:", "Management response:", "Responsible person:",
+                "Related working paper:", "Evidence citation for ")
+            if any(label not in block for label in required_labels):
+                return False
+            finding = next(item[0] for item in results if item[0].finding_id == finding_id)
+            expected = {f"D{int(ref['document_id'])}:C0" for ref in json.loads(finding.supporting_evidence_json)}
+            actual = set(cited_references(block))
+            if not expected.issubset(actual):
+                return False
+        return True
+
+    @application.post("/dbms/purchase/report/generate")
+    def dbms_purchase_generate_report(client_id: int = Form(...), finding_ids: list[int] = Form([]),
+            overall_conclusion: str = Form(""), session: Session = Depends(db_session),
+            user: User = Depends(require_audit)):
+        if user.role != "audit_staff":
+            raise HTTPException(status_code=403, detail="Only the assigned Audit Staff member can prepare a Purchase report.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Purchase Audit engagement for this client.")
+        if not overall_conclusion.strip():
+            raise HTTPException(status_code=422, detail="Enter the auditor's overall conclusion; it is not generated automatically.")
+        engagement = session.scalar(select(Engagement).where(Engagement.user_id == user.id,
+            Engagement.client_id == client_id, Engagement.service_line == "audit", Engagement.status == "active"))
+        if engagement is None:
+            raise HTTPException(status_code=403, detail="No active Purchase Audit engagement for this auditor.")
+        results = purchase_report_findings(session, engagement, finding_ids)
+        all_exceptions = list(session.scalars(select(PurchaseAuditException).where(
+            PurchaseAuditException.engagement_id == engagement.id)))
+        client = session.get(Client, client_id)
+        citations_by_doc = purchase_report_citations(results)
+        citation_tags = {doc_id: f"[D{doc_id}:C0]" for doc_id in citations_by_doc}
+        all_tags = " ".join(citation_tags.values())
+        plan = results[0][1]
+        lines = [
+            "# Purchase Audit Report",
+            f"Client and engagement: {client.name} · Engagement {engagement.id} {all_tags}",
+            f"Audit objectives: {plan.objectives} {all_tags}",
+            f"Audit scope: {plan.scope} {all_tags}",
+            f"Audit period: {plan.audit_period_start.isoformat()} to {plan.audit_period_end.isoformat()} {all_tags}",
+            f"Audit criteria: {plan.criteria} {all_tags}",
+            "Audit methodology and procedures:",
+        ]
+        for index, procedure in enumerate(json.loads(plan.audit_programme_json), start=1):
+            lines.append(f"Procedure {index}: {procedure} {all_tags}")
+        counts = {name: sum(item.classification == classification for item in all_exceptions)
+            for name, classification in (("cleared", "cleared"),
+                ("confirmed deficiencies", "confirmed_control_deficiency"),
+                ("unresolved evidence gaps", "unresolved_evidence_gap"))}
+        lines.extend(["Purchase CAAT results and investigation summary:",
+            f"The engagement contains {len(all_exceptions)} persisted Purchase CAAT exceptions: {counts['cleared']} cleared, {counts['confirmed deficiencies']} confirmed control deficiencies, and {counts['unresolved evidence gaps']} unresolved evidence gaps. Only confirmed deficiencies supported by eligible working papers are presented as formal findings. {all_tags}",
+            "Formal findings:"])
+        for finding, _plan, exception, paper, documents in results:
+            tags = " ".join(citation_tags[document.id] for document, _category in documents)
+            lines.extend([
+                f"Finding {finding.finding_id}: {finding.title} {tags}",
+                f"Criteria: {finding.criteria} {tags}", f"Condition: {finding.condition} {tags}",
+                f"Root cause: {finding.cause} {tags}", f"Effect or potential impact: {finding.effect} {tags}",
+                f"Risk rating: {finding.risk_rating} {tags}", f"Recommendation: {finding.recommendation} {tags}",
+                f"Management response: {finding.management_response} {tags}",
+                f"Responsible person: {finding.responsible_person} · Target completion date: {finding.target_completion_date.isoformat()} {tags}",
+                f"Related working paper: {paper.working_paper_id} · Exception: {exception.exception_id} {tags}",
+            ])
+            for document, category in documents:
+                source = exception.subject_reference or "No source-row reference recorded"
+                lines.append(f"Evidence citation for {finding.finding_id}: DOC-{document.id} · {category} · {document.filename} · Source reference: {source} · Working paper: {paper.working_paper_id} {citation_tags[document.id]}")
+        lines.extend(["Overall audit conclusion:", f"Auditor conclusion: {scan_text(overall_conclusion.strip()).redacted_text} {all_tags}"])
+        content = "\n".join(lines)
+        draft = Draft(client_id=client_id, service_line="audit", draft_type="dbms_purchase_caat_report",
+            content=content, status="draft", prepared_by=user.id)
+        session.add(draft); session.flush()
+        for document_id, item in citations_by_doc.items():
+            session.add(DraftCitation(draft_id=draft.id, document_id=document_id,
+                chunk_id=f"D{document_id}:C0", source_excerpt=item["excerpt"]))
+        report = PurchaseAuditReport(draft_id=draft.id, engagement_id=engagement.id,
+            client_id=client_id, finding_ids_json=json.dumps([item[0].id for item in results]), prepared_by=user.id)
+        session.add(report)
+        for finding, *_ in results:
+            finding.report_draft_id, finding.status = draft.id, "reported"
+        audit_event(session, user.id, "dbms_purchase_report_created", {"draft_id": draft.id,
+            "engagement_id": engagement.id, "finding_ids": [item[0].finding_id for item in results],
+            "evidence_document_ids": sorted(citations_by_doc)})
+        return RedirectResponse(f"/drafts?notice=Purchase%20audit%20report%20draft%20created#draft-{draft.id}", status_code=303)
+
+    @application.post("/dbms/purchase/reports/{draft_id}/save")
+    def dbms_purchase_save_report(draft_id: int, content: str = Form(..., min_length=1, max_length=200000),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if user.role != "audit_staff":
+            raise HTTPException(status_code=403, detail="Only the assigned auditor can edit a Purchase report.")
+        draft = session.get(Draft, draft_id)
+        report = session.scalar(select(PurchaseAuditReport).where(PurchaseAuditReport.draft_id == draft_id))
+        if draft is None or report is None or draft.prepared_by != user.id or draft.draft_type != "dbms_purchase_caat_report":
+            raise HTTPException(status_code=404, detail="Purchase report not found in this auditor's scope.")
+        if draft.status not in {"draft", "returned"}:
+            raise HTTPException(status_code=409, detail="Only draft or returned Purchase reports can be edited.")
+        engagement = session.scalar(select(Engagement).where(Engagement.id == report.engagement_id,
+            Engagement.user_id == user.id, Engagement.client_id == report.client_id,
+            Engagement.service_line == "audit", Engagement.status == "active"))
+        if engagement is None:
+            raise HTTPException(status_code=403, detail="The Purchase engagement is no longer assigned to this auditor.")
+        try:
+            finding_ids = json.loads(report.finding_ids_json)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=409, detail="Purchase report finding links are invalid.") from None
+        findings = purchase_report_findings(session, engagement, finding_ids, report_draft_id=draft.id)
+        citations = scoped_citations(session, draft)
+        try:
+            clean = validate_report(content, False, citations)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=f"Purchase report citations or content are invalid: {exc}") from None
+        if not purchase_report_content_complete(clean, findings):
+            raise HTTPException(status_code=422, detail="Keep the overall conclusion and every linked finding in the report.")
+        previous = current_version(session, draft.id)
+        if draft.status == "returned" and (previous is None or clean == previous.content):
+            raise HTTPException(status_code=422, detail="Change the returned report before saving its revision.")
+        begin_write(session)
+        previous_status = draft.status
+        draft.content, draft.status, draft.updated_at = clean, "draft", utc_now()
+        audit_event(session, user.id, "dbms_purchase_report_revised" if previous_status == "returned" else "dbms_purchase_report_saved", {
+            "draft_id": draft.id, "engagement_id": engagement.id,
+            "previous_version": previous.number if previous else None,
+        })
+        return RedirectResponse(f"/drafts#draft-{draft.id}", status_code=303)
+
+    @application.get("/dbms/purchase/help", response_class=HTMLResponse)
+    def dbms_purchase_help(request: Request, user: User = Depends(require_audit)):
+        return templates.TemplateResponse(request, "dbms_hr_help.html", {"user": user, "area_title": "Purchase", "area_slug": "purchase"})
+
+    @application.post("/dbms/purchase/request")
+    async def dbms_purchase_request_documents(request: Request, client_id: int = Form(...),
+                                        session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        form = await request.form()
+        categories = sorted(set(form.getlist("category")))
+        allowed = set(DBMS_PURCHASE_CATEGORIES)
+        if not categories or any(category not in allowed for category in categories):
+            raise HTTPException(status_code=422, detail="Select one or more Purchase evidence categories.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_purchase_request", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        audit_event(session, user.id, "dbms_purchase_evidence_requested", {
+            "client_id": client_id, "categories": categories,
+        })
+        return RedirectResponse(f"/dbms/purchase?client_id={client_id}&notice=requested", status_code=303)
+
+    @application.post("/dbms/purchase/evidence")
+    async def dbms_purchase_upload(client_id: int = Form(...), category: str = Form(...),
+                             file: UploadFile | None = File(None),
+                             session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if category not in DBMS_PURCHASE_CATEGORIES:
+            raise HTTPException(status_code=422, detail="Unknown Purchase evidence category.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "upload_denied", {"client_id": client_id, "service_line": "audit"})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        if file is None or not file.filename or Path(file.filename).suffix.lower() != ".csv":
+            raise HTTPException(status_code=415, detail="Upload a synthetic CSV file for this evidence category.")
+        raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="The evidence file exceeds the 1 MiB limit.")
+        try:
+            raw_text = await run_in_threadpool(extract_text, raw_bytes, ".csv")
+        except ExtractionError:
+            raise HTTPException(status_code=422, detail="The CSV could not be read.") from None
+        scan = scan_text(raw_text)
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "upload_denied", {"client_id": client_id, "reason": "assignment"})
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        document_id = uuid4().hex
+        relative_path = Path("documents") / str(client_id) / "audit" / f"document_{document_id}.csv"
+        absolute_path = storage_root / relative_path
+        digest = hashlib.sha256(scan.redacted_text.encode("utf-8")).hexdigest()
+        document = Document(
+            client_id=client_id, service_line="audit", filename=f"document_{document_id}.csv",
+            classification=scan.classification, storage_path=relative_path.as_posix(), content_hash=digest,
+            ingestion_status="redacted" if scan.findings else "accepted", created_by=user.id,
+        )
+        try:
+            absolute_path.parent.mkdir(parents=True, exist_ok=True)
+            absolute_path.write_text(scan.redacted_text, encoding="utf-8")
+            session.add(document)
+            session.flush()
+            session.add(DbmsEvidence(document_id=document.id, client_id=client_id,
+                                     evidence_category=category, created_by=user.id))
+            session.add(AuditLog(actor_user_id=user.id,
+                event_type="ingestion_redacted" if scan.findings else "ingestion_accepted",
+                metadata_json=json.dumps({"document_id": document.id, "client_id": client_id,
+                    "service_line": "audit", "classification": scan.classification,
+                    "finding_count": scan.finding_count, "categories": scan.categories}, sort_keys=True)))
+            audit_event(session, user.id, "dbms_purchase_evidence_uploaded", {
+                "document_id": document.id, "client_id": client_id, "category": category,
+            })
+        except Exception:
+            session.rollback()
+            absolute_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=500, detail="The scanned evidence could not be stored.") from None
+        return RedirectResponse(f"/dbms/purchase?client_id={client_id}&notice=uploaded", status_code=303)
+
+    def dbms_purchase_run_data(session: Session, user: User, client_id: int, office_start: str,
+                         office_end: str, weekdays: list[str]):
+        evidence, documents = dbms_purchase_inputs(session, user, client_id)
+        if not any(text.strip() for text in evidence.values()):
+            raise HTTPException(status_code=409, detail="Upload at least one Purchase evidence CSV before running checks.")
+        try:
+            selected_days = tuple(int(day) for day in weekdays)
+            findings = run_purchase_caats(evidence, office_start=office_start, office_end=office_end,
+                                    weekdays=selected_days)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        return evidence, documents, findings, selected_days
+
+    def persist_purchase_exceptions(session: Session, user: User, client_id: int, findings, documents):
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        if engagement_id is None:
+            raise HTTPException(status_code=403, detail="The Purchase Audit engagement is no longer active.")
+        created = updated = 0
+        for finding in findings:
+            identity = "\0".join((finding.rule, finding.evidence_category, finding.evidence))
+            exception_id = f"PAX-{engagement_id}-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16].upper()
+            record = session.scalar(select(PurchaseAuditException).where(
+                PurchaseAuditException.engagement_id == engagement_id,
+                PurchaseAuditException.exception_id == exception_id,
+            ))
+            source = documents.get(finding.evidence_category)
+            reference_ids = re.findall(r"\b(?:PO|INV|PAY|GRN|SUP|CHG|DB|STAFF)-[A-Za-z0-9_-]+\b",
+                f"{finding.title} {finding.evidence}")
+            subject_reference = ", ".join(dict.fromkeys(reference_ids)) or finding.involved_person_id or ""
+            if record is None:
+                record = PurchaseAuditException(exception_id=exception_id, engagement_id=engagement_id,
+                    client_id=client_id, rule=finding.rule, title=finding.title, risk_level=finding.risk_level,
+                    description=finding.evidence, recommendation=finding.recommendation,
+                    evidence_category=finding.evidence_category,
+                    source_document_id=source.id if source else None, subject_reference=subject_reference)
+                session.add(record)
+                created += 1
+            else:
+                record.rule, record.title, record.risk_level = finding.rule, finding.title, finding.risk_level
+                record.description, record.recommendation = finding.evidence, finding.recommendation
+                record.evidence_category = finding.evidence_category
+                record.source_document_id = source.id if source else None
+                record.subject_reference = subject_reference
+                record.updated_at = utc_now()
+                updated += 1
+        return engagement_id, created, updated
+
+    @application.post("/dbms/purchase/run", response_class=HTMLResponse)
+    def dbms_purchase_run(request: Request, client_id: int = Form(...), office_start: str = Form("09:00"),
+                    office_end: str = Form("18:00"), weekdays: list[str] = Form(["0", "1", "2", "3", "4"]),
+                    session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        try:
+            _, evidence_documents, findings, selected_days = dbms_purchase_run_data(
+                session, user, client_id, office_start, office_end, weekdays)
+        except HTTPException as exc:
+            if exc.status_code in {409, 422}:
+                return render_dbms_purchase(request, session, user, client_id=client_id, error=exc.detail,
+                    office_start=office_start, office_end=office_end, status_code=exc.status_code)
+            raise
+        begin_write(session)
+        engagement_id, created_exceptions, updated_exceptions = persist_purchase_exceptions(
+            session, user, client_id, findings, evidence_documents)
+        audit_event(session, user.id, "dbms_purchase_caats_run", {
+            "client_id": client_id, "finding_count": len(findings),
+            "engagement_id": engagement_id, "exceptions_created": created_exceptions,
+            "exceptions_updated": updated_exceptions,
+            "rules": sorted({finding.rule for finding in findings}),
+        })
+        return render_dbms_purchase(request, session, user, client_id=client_id, findings=findings,
+            office_start=office_start, office_end=office_end, weekdays=selected_days)
+
+    @application.post("/dbms/purchase/report")
+    async def dbms_purchase_report(request: Request, client_id: int = Form(...), office_start: str = Form("09:00"),
+                             office_end: str = Form("18:00"), weekdays: list[str] = Form(["0", "1", "2", "3", "4"]),
+                             session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        evidence, documents, findings, selected_days = dbms_purchase_run_data(
+            session, user, client_id, office_start, office_end, weekdays)
+        form = await request.form()
+        lines, citations = [], {}
+        for index, finding in enumerate(findings):
+            owner = str(form.get(f"owner_{index}", "")).strip() or "Unassigned"
+            due_date = str(form.get(f"due_date_{index}", "")).strip()
+            if not re.fullmatch(r"(?:Unassigned|STAFF-[0-9]{3}|ROLE-[A-Z0-9_-]{2,24})", owner):
+                raise HTTPException(status_code=422, detail="Use a synthetic owner ID such as STAFF-001 or ROLE-PAYROLL-01.")
+            if finding.involved_person_id and owner == finding.involved_person_id:
+                raise HTTPException(status_code=422, detail="The person involved in a finding cannot own it.")
+            if scan_text(owner).findings:
+                raise HTTPException(status_code=422, detail="The owner value was blocked by the privacy scanner.")
+            try:
+                date.fromisoformat(due_date)
+            except ValueError:
+                raise HTTPException(status_code=422, detail="Enter a valid due date for every finding.") from None
+            document = documents.get(finding.evidence_category)
+            if document is None:
+                continue
+            citation = citations.get(document.id)
+            if citation is None:
+                citation = DraftCitation(document_id=document.id, chunk_id=f"D{document.id}:C0",
+                    source_excerpt=(storage_root / document.storage_path).read_text(encoding="utf-8")[:5000])
+                citations[document.id] = citation
+            lines.append(
+                f"- [{finding.risk_level}] {finding.title}: {finding.evidence} Recommendation: "
+                f"{finding.recommendation} Owner: {owner}. Due date: {due_date}. [{citation.chunk_id}]"
+            )
+        if not lines:
+            raise HTTPException(status_code=409, detail="There are no evidence-backed findings to submit.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_purchase_report", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        draft = Draft(client_id=client_id, service_line="audit", draft_type="dbms_purchase_caat_report",
+                      content="\n".join(lines), status="draft", prepared_by=user.id)
+        session.add(draft)
+        session.flush()
+        for citation in citations.values():
+            citation.draft_id = draft.id
+            session.add(citation)
+        audit_event(session, user.id, "dbms_purchase_report_created", {
+            "draft_id": draft.id, "client_id": client_id, "finding_count": len(lines),
+        })
+        return RedirectResponse(f"/drafts#draft-{draft.id}", status_code=303)
+
+    def dbms_sales_inputs(session: Session, user: User, client_id: int):
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_sales", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        rows = session.execute(
+            select(DbmsEvidence, Document).join(Document, Document.id == DbmsEvidence.document_id)
+            .where(DbmsEvidence.client_id == client_id, Document.service_line == "audit", DbmsEvidence.evidence_category.in_(DBMS_SALES_CATEGORIES))
+            .order_by(DbmsEvidence.id)
+        ).all()
+        root = storage_root.resolve()
+        evidence, documents = {}, {}
+        for evidence_record, document in rows:
+            path = (storage_root / document.storage_path).resolve()
+            if root not in path.parents or not path.is_file():
+                continue
+            try:
+                text = path.read_text(encoding="utf-8")
+            except OSError:
+                continue
+            evidence[evidence_record.evidence_category] = text
+            documents[evidence_record.evidence_category] = document
+        return evidence, documents
+
+    DBMS_SALES_SUBACTIVITIES = (
+        ("customer_changes", "Customer master and approved changes", ("sales_customers", "sales_change_log", "sales_approvals")),
+        ("order_delivery", "Sales orders and delivery", ("sales_orders", "sales_deliveries")),
+        ("invoicing", "Sales invoices", ("sales_invoices", "sales_approvals")),
+        ("receipts_access", "Receipts and database access", ("sales_receipts", "sales_database_users")),
+    )
+
+    def render_dbms_sales(request: Request, session: Session, user: User, *, client_id: int | None = None,
+                       findings=None, office_start="09:00", office_end="18:00", weekdays=(0, 1, 2, 3, 4),
+                       error=None, notice=None, status_code=200):
+        choices = user_engagement_choices(session, user)
+        if client_id is None and choices:
+            client_id = choices[0]["client_id"]
+        if client_id is not None:
+            if not any(choice["client_id"] == client_id and choice["service_line"] == "audit" for choice in choices):
+                raise HTTPException(status_code=403, detail="Choose an assigned Audit engagement.")
+            evidence, documents = dbms_sales_inputs(session, user, client_id)
+        else:
+            evidence, documents = {}, {}
+        checklist = [
+            {"key": key, "title": title, "categories": categories,
+             "received": all(category in documents for category in categories)}
+            for key, title, categories in DBMS_SALES_SUBACTIVITIES
+        ]
+        quality = {record.evidence_category: record for record, _ in session.execute(
+            select(DbmsEvidence, Document).join(Document, Document.id == DbmsEvidence.document_id)
+            .where(DbmsEvidence.client_id == client_id, Document.service_line == "audit",
+                   DbmsEvidence.evidence_category.in_(DBMS_SALES_CATEGORIES)).order_by(DbmsEvidence.id)
+        ).all()} if client_id is not None else {}
+        required = [{"key": key, "label": DBMS_SALES_CATEGORIES[key], "received": key in documents,
+                     "document": documents.get(key), "quality": quality.get(key)} for key in DBMS_SALES_CATEGORIES]
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active")) if client_id is not None else None
+        plan = session.scalar(select(SalesAuditPlan).where(SalesAuditPlan.engagement_id == engagement_id)) if engagement_id else None
+        exceptions = list(session.scalars(select(SalesAuditException).where(
+            SalesAuditException.engagement_id == engagement_id).order_by(SalesAuditException.created_at, SalesAuditException.id))) if engagement_id else []
+        working_papers = list(session.scalars(select(SalesWorkingPaper).where(
+            SalesWorkingPaper.engagement_id == engagement_id).order_by(SalesWorkingPaper.created_at.desc()))) if engagement_id else []
+        formal_findings = list(session.scalars(select(SalesAuditFinding).where(
+            SalesAuditFinding.engagement_id == engagement_id).order_by(SalesAuditFinding.created_at.desc()))) if engagement_id else []
+        exceptions_by_id = {item.exception_id: item for item in exceptions}
+        papers_by_exception = {paper.exception_id: paper for paper in working_papers}
+        formal_by_paper = {item.working_paper_id: item for item in formal_findings}
+        paper_documents = {}
+        for paper in working_papers:
+            paper_documents[paper.id] = [session.get(Document, ref["document_id"])
+                for ref in json.loads(paper.evidence_references_json)
+                if session.get(Document, ref["document_id"]) is not None]
+        corroborating_documents = list(session.scalars(select(Document).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+            .where(Document.client_id == client_id, Document.service_line == "audit",
+                   DbmsEvidence.evidence_category.in_(DBMS_SALES_CATEGORIES))
+            .order_by(Document.created_at.desc()))) if client_id is not None else []
+        changes = []
+        change_text = evidence.get("sales_change_log", "")
+        if change_text:
+            try:
+                changes = list(csv.DictReader(change_text.lstrip("\ufeff").splitlines()))
+            except (csv.Error, UnicodeError):
+                changes = []
+        return templates.TemplateResponse(request, "dbms_sales.html", {
+            "user": user, "choices": choices, "client_id": client_id, "checklist": checklist,
+            "plan": plan, "plan_risks": json.loads(plan.risks_json) if plan else [],
+            "plan_programme": json.loads(plan.audit_programme_json) if plan else [],
+            "required": required, "findings": findings, "report_findings": findings, "changes": changes,
+            "exceptions": exceptions, "exceptions_by_id": exceptions_by_id,
+            "working_papers": working_papers, "papers_by_exception": papers_by_exception,
+            "paper_documents": paper_documents, "formal_findings": formal_findings,
+            "formal_by_paper": formal_by_paper, "corroborating_documents": corroborating_documents,
+            "office_start": office_start, "office_end": office_end, "weekdays": weekdays,
+            "error": error, "notice": notice, "area_title": "Sales", "area_slug": "sales",
+            "sample_names": {"sales_customers": "customer_master.csv", "sales_orders": "sales_orders.csv", "sales_deliveries": "delivery_notes.csv", "sales_invoices": "sales_invoices.csv", "sales_receipts": "receipts.csv", "sales_database_users": "sales_database_users.csv", "sales_change_log": "sales_change_log.csv", "sales_approvals": "sales_approval_list.csv"},
+        }, status_code=status_code)
+
+    @application.get("/dbms/sales", response_class=HTMLResponse)
+    def dbms_sales_page(request: Request, client_id: int | None = None,
+                     session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        return render_dbms_sales(request, session, user, client_id=client_id,
+                              notice=request.query_params.get("notice"))
+
+    @application.get("/dbms/sales/help", response_class=HTMLResponse)
+    def dbms_sales_help(request: Request, user: User = Depends(require_audit)):
+        return templates.TemplateResponse(request, "dbms_sales_help.html", {"user": user})
+
+    @application.post("/dbms/sales/request")
+    async def dbms_sales_request_documents(request: Request, client_id: int = Form(...),
+                                        session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        form = await request.form()
+        categories = sorted(set(form.getlist("category")))
+        allowed = set(DBMS_SALES_CATEGORIES)
+        if not categories or any(category not in allowed for category in categories):
+            raise HTTPException(status_code=422, detail="Select one or more Sales evidence categories.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "access_denied", {"action": "dbms_sales_request", "client_id": client_id})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        audit_event(session, user.id, "dbms_sales_evidence_requested", {
+            "client_id": client_id, "categories": categories,
+        })
+        return RedirectResponse(f"/dbms/sales?client_id={client_id}&notice=requested", status_code=303)
+
+    @application.post("/dbms/sales/plan")
+    def dbms_sales_save_plan(client_id: int = Form(...), period_start: date = Form(...), period_end: date = Form(...),
+            objectives: str = Form(...), scope: str = Form(...), criteria: str = Form(...), risks: str = Form(...),
+            audit_programme: str = Form(...), session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if period_end < period_start:
+            raise HTTPException(status_code=422, detail="Audit period end must not precede its start.")
+        values = [scan_text(v.strip()).redacted_text for v in (objectives, scope, criteria)]
+        if any(not value for value in values):
+            raise HTTPException(status_code=422, detail="Complete objectives, scope and criteria.")
+        risk_rows = []
+        for number, line in enumerate(risks.splitlines(), 1):
+            parts = [part.strip() for part in line.split("|", 3)]
+            if len(parts) != 4 or any(not part for part in parts) or parts[1].title() not in {"Low", "Medium", "High"} or parts[2].title() not in {"Low", "Medium", "High"}:
+                raise HTTPException(status_code=422, detail=f"Risk line {number}: use risk | Low/Medium/High likelihood | Low/Medium/High impact | expected control.")
+            risk_rows.append({"risk": parts[0], "likelihood": parts[1].title(), "impact": parts[2].title(), "expected_control": parts[3]})
+        programme = [scan_text(line.strip()).redacted_text for line in audit_programme.splitlines() if line.strip()]
+        if not risk_rows or not programme:
+            raise HTTPException(status_code=422, detail="Enter at least one risk assessment and one audit programme procedure.")
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        plan = session.scalar(select(SalesAuditPlan).where(SalesAuditPlan.engagement_id == engagement.id))
+        if plan is None:
+            plan = SalesAuditPlan(engagement_id=engagement.id, client_id=client_id, prepared_by=user.id,
+                audit_period_start=period_start, audit_period_end=period_end, objectives=values[0], scope=values[1], criteria=values[2],
+                risks_json=json.dumps(risk_rows), audit_programme_json=json.dumps(programme))
+            session.add(plan)
+        else:
+            plan.audit_period_start, plan.audit_period_end = period_start, period_end
+            plan.objectives, plan.scope, plan.criteria = values
+            plan.risks_json, plan.audit_programme_json, plan.prepared_by = json.dumps(risk_rows), json.dumps(programme), user.id
+        audit_event(session, user.id, "dbms_sales_plan_saved", {"client_id": client_id, "engagement_id": engagement.id,
+            "risk_count": len(risk_rows), "programme_steps": len(programme)})
+        return RedirectResponse(f"/dbms/sales?client_id={client_id}&notice=plan_saved#planning", status_code=303)
+
+    @application.post("/dbms/sales/exception/investigate")
+    def dbms_sales_investigate(client_id: int = Form(...), exception_id: str = Form(...), classification: str = Form(...),
+            investigation_notes: str = Form(...), management_explanation: str = Form(""),
+            corroborating_document_id: int | None = Form(None), session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if classification not in {"cleared", "confirmed_control_deficiency", "unresolved_evidence_gap"} or not investigation_notes.strip():
+            raise HTTPException(status_code=422, detail="Select a classification and record investigation notes.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        exception = session.scalar(select(SalesAuditException).where(SalesAuditException.engagement_id == engagement_id,
+            SalesAuditException.exception_id == exception_id))
+        if exception is None:
+            raise HTTPException(status_code=404, detail="Exception not found in this engagement.")
+        if corroborating_document_id is not None and session.scalar(select(Document.id).join(DbmsEvidence,
+            DbmsEvidence.document_id == Document.id).where(Document.id == corroborating_document_id,
+            Document.client_id == client_id, Document.service_line == "audit", DbmsEvidence.evidence_category.in_(DBMS_SALES_CATEGORIES))) is None:
+            raise HTTPException(status_code=422, detail="Choose evidence belonging to this Sales engagement.")
+        begin_write(session)
+        exception.classification, exception.investigation_notes = classification, scan_text(investigation_notes.strip()).redacted_text
+        exception.management_explanation = scan_text(management_explanation.strip()).redacted_text
+        exception.corroborating_document_id, exception.investigated_by = corroborating_document_id, user.id
+        audit_event(session, user.id, "dbms_sales_exception_investigated", {"exception_id": exception_id,
+            "classification": classification, "corroborating_document_id": corroborating_document_id})
+        return RedirectResponse(f"/dbms/sales?client_id={client_id}&notice=investigation_saved#sales-exceptions", status_code=303)
+
+    @application.post("/dbms/sales/working-papers/save")
+    def dbms_sales_save_working_paper(client_id: int = Form(...), exception_id: str = Form(...), audit_area: str = Form(...),
+            audit_objective: str = Form(...), identified_risk: str = Form(...), expected_control: str = Form(...),
+            procedure_performed: str = Form(""), test_results: str = Form(""), auditor_observations: str = Form(""),
+            investigation_details: str = Form(""), conclusion: str = Form(""), conclusion_type: str = Form("pending"),
+            population_details: str = Form(""), sample_details: str = Form(""), paper_id: int | None = Form(None),
+            submit_for_review: bool = Form(False), additional_evidence_ids: list[int] = Form([]),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement = session.scalar(select(Engagement).where(Engagement.client_id == client_id, Engagement.user_id == user.id,
+            Engagement.service_line == "audit", Engagement.status == "active"))
+        plan = session.scalar(select(SalesAuditPlan).where(SalesAuditPlan.engagement_id == engagement.id))
+        exception = session.scalar(select(SalesAuditException).where(SalesAuditException.engagement_id == engagement.id,
+            SalesAuditException.exception_id == exception_id))
+        if plan is None or exception is None:
+            raise HTTPException(status_code=409, detail="Save the Sales audit plan and select an exception first.")
+        paper = session.get(SalesWorkingPaper, paper_id) if paper_id else session.scalar(select(SalesWorkingPaper).where(
+            SalesWorkingPaper.engagement_id == engagement.id, SalesWorkingPaper.exception_record_id == exception.id))
+        if paper_id and (paper is None or paper.engagement_id != engagement.id):
+            raise HTTPException(status_code=404, detail="Working paper not found in this engagement.")
+        if paper and paper.review_status in {"submitted", "approved"}:
+            raise HTTPException(status_code=409, detail="Submitted or approved working papers are locked.")
+        allowed = {"pending", "cleared_exception", "control_deficiency", "unresolved_evidence_gap"}
+        if conclusion_type not in allowed:
+            raise HTTPException(status_code=422, detail="Select a valid working paper conclusion.")
+        classification_map = {"cleared": {"cleared_exception", "unresolved_evidence_gap"},
+            "confirmed_control_deficiency": {"control_deficiency", "unresolved_evidence_gap"},
+            "unresolved_evidence_gap": {"unresolved_evidence_gap"}, None: {"pending", "unresolved_evidence_gap"}}
+        if submit_for_review:
+            values = (audit_area, audit_objective, identified_risk, expected_control, procedure_performed,
+                      test_results, auditor_observations, investigation_details, conclusion)
+            if any(not item.strip() for item in values):
+                raise HTTPException(status_code=422, detail="Complete procedure, test results, observations, investigation and conclusion before submission.")
+            if conclusion_type not in classification_map[exception.classification]:
+                raise HTTPException(status_code=422, detail="The working paper conclusion must agree with the investigation classification.")
+        refs = {exception.source_document_id} if exception.source_document_id else set()
+        if exception.corroborating_document_id:
+            refs.add(exception.corroborating_document_id)
+        for doc_id in additional_evidence_ids:
+            if session.scalar(select(Document.id).join(DbmsEvidence, DbmsEvidence.document_id == Document.id).where(
+                Document.id == doc_id, Document.client_id == client_id, Document.service_line == "audit",
+                DbmsEvidence.evidence_category.in_(DBMS_SALES_CATEGORIES))) is None:
+                raise HTTPException(status_code=422, detail="Working paper evidence must belong to this Sales engagement.")
+            refs.add(doc_id)
+        if submit_for_review and not refs:
+            raise HTTPException(status_code=422, detail="A submitted working paper must cite source evidence.")
+        begin_write(session)
+        if paper is None:
+            paper = SalesWorkingPaper(working_paper_id=f"SWP-{client_id}-{uuid4().hex[:10].upper()}",
+                engagement_id=engagement.id, client_id=client_id, plan_id=plan.id, exception_record_id=exception.id,
+                exception_id=exception.exception_id, prepared_by=user.id)
+            session.add(paper)
+        fields = {"audit_area": audit_area, "audit_objective": audit_objective, "identified_risk": identified_risk,
+            "expected_control": expected_control, "procedure_performed": procedure_performed,
+            "test_results": test_results, "auditor_observations": auditor_observations,
+            "investigation_details": investigation_details, "conclusion": conclusion,
+            "population_details": population_details, "sample_details": sample_details}
+        for key, value in fields.items():
+            setattr(paper, key, scan_text(value.strip()).redacted_text)
+        paper.evidence_references_json = json.dumps([{"document_id": i, "reference": f"DOC-{i}"} for i in sorted(refs)])
+        paper.conclusion_type = conclusion_type
+        paper.review_status = "submitted" if submit_for_review else ("draft" if paper.review_status == "returned" else paper.review_status)
+        audit_event(session, user.id, "dbms_sales_working_paper_submitted" if submit_for_review else "dbms_sales_working_paper_saved",
+            {"working_paper_id": paper.working_paper_id, "exception_id": exception_id, "evidence_document_ids": sorted(refs)})
+        return RedirectResponse(f"/dbms/sales?client_id={client_id}&notice=working_paper_saved#sales-working-papers", status_code=303)
+
+    @application.post("/dbms/sales/working-papers/{paper_id}/review")
+    def dbms_sales_review_working_paper(paper_id: int, decision: str = Form(...), comments: str = Form(""),
+            session: Session = Depends(db_session), user: User = Depends(require_partner)):
+        paper = session.get(SalesWorkingPaper, paper_id)
+        if paper is None or paper.review_status != "submitted":
+            raise HTTPException(status_code=404, detail="Submitted Sales working paper not found.")
+        partner_scope = session.scalar(select(Engagement.id).where(Engagement.user_id == user.id,
+            Engagement.client_id == paper.client_id, Engagement.service_line == "audit", Engagement.status == "active"))
+        if partner_scope is None or paper.prepared_by == user.id:
+            raise HTTPException(status_code=403, detail="An assigned independent partner must review this paper.")
+        if decision not in {"approved", "returned"} or (decision == "returned" and not comments.strip()):
+            raise HTTPException(status_code=422, detail="Choose approve or return; return requires review comments.")
+        begin_write(session)
+        paper.review_status, paper.reviewer_id = decision, user.id
+        paper.review_comments = scan_text(comments.strip()).redacted_text
+        audit_event(session, user.id, "dbms_sales_working_paper_reviewed", {"working_paper_id": paper.working_paper_id,
+            "decision": decision, "comments": paper.review_comments})
+        return RedirectResponse("/approvals#sales-working-papers", status_code=303)
+
+    @application.post("/dbms/sales/findings/save")
+    def dbms_sales_save_finding(client_id: int = Form(...), exception_id: str = Form(...), title: str = Form(...),
+            criteria: str = Form(""), condition: str = Form(""), cause: str = Form(""), effect: str = Form(""),
+            risk_rating: str = Form("Medium"), recommendation: str = Form(""), management_response: str = Form(""),
+            responsible_person: str = Form(""), target_completion_date: str = Form(""), finding_row_id: int | None = Form(None),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        exception = session.scalar(select(SalesAuditException).where(SalesAuditException.engagement_id == engagement_id,
+            SalesAuditException.exception_id == exception_id, SalesAuditException.classification == "confirmed_control_deficiency"))
+        paper = session.scalar(select(SalesWorkingPaper).where(SalesWorkingPaper.engagement_id == engagement_id,
+            SalesWorkingPaper.exception_id == exception_id))
+        if exception is None or paper is None or paper.review_status not in {"submitted", "approved"} or paper.conclusion_type != "control_deficiency":
+            raise HTTPException(status_code=409, detail="A finding requires a confirmed exception and a submitted working paper concluding control deficiency.")
+        finding = session.get(SalesAuditFinding, finding_row_id) if finding_row_id else session.scalar(select(SalesAuditFinding).where(
+            SalesAuditFinding.engagement_id == engagement_id, SalesAuditFinding.working_paper_id == paper.id))
+        if finding_row_id and (finding is None or finding.engagement_id != engagement_id or finding.report_draft_id is not None):
+            raise HTTPException(status_code=404 if finding is None else 409, detail="Finding is unavailable or locked to a report.")
+        if risk_rating not in {"High", "Medium", "Low"}:
+            raise HTTPException(status_code=422, detail="Risk rating must be High, Medium or Low.")
+        due = None
+        if target_completion_date:
+            try: due = date.fromisoformat(target_completion_date)
+            except ValueError: raise HTTPException(status_code=422, detail="Enter a valid target date.") from None
+        if responsible_person and not re.fullmatch(r"(?:STAFF-[0-9]{3}|ROLE-[A-Z0-9_-]{2,24})", responsible_person):
+            raise HTTPException(status_code=422, detail="Use a synthetic owner ID such as STAFF-001 or ROLE-SALES-01.")
+        if responsible_person == exception.transaction_reference and responsible_person:
+            raise HTTPException(status_code=422, detail="The person involved in the exception cannot own its corrective action.")
+        refs = json.loads(paper.evidence_references_json)
+        if not refs or any((doc := session.get(Document, item["document_id"])) is None or doc.client_id != client_id or doc.service_line != "audit" for item in refs):
+            raise HTTPException(status_code=409, detail="The working paper evidence is unavailable or out of scope.")
+        begin_write(session)
+        if finding is None:
+            finding = SalesAuditFinding(finding_id=f"SAF-{client_id}-{uuid4().hex[:10].upper()}",
+                engagement_id=engagement_id, client_id=client_id, exception_record_id=exception.id,
+                exception_id=exception_id, working_paper_id=paper.id, audit_area=paper.audit_area,
+                supporting_evidence_json=json.dumps(refs), prepared_by=user.id)
+            session.add(finding)
+        for key, value in {"title": title, "criteria": criteria, "condition": condition, "cause": cause,
+            "effect": effect, "recommendation": recommendation, "management_response": management_response,
+            "responsible_person": responsible_person}.items():
+            setattr(finding, key, scan_text(value.strip()).redacted_text)
+        finding.risk_rating, finding.target_completion_date = risk_rating, due
+        audit_event(session, user.id, "dbms_sales_finding_saved", {"finding_id": finding.finding_id,
+            "exception_id": exception_id, "working_paper_id": paper.working_paper_id})
+        return RedirectResponse(f"/dbms/sales?client_id={client_id}&notice=finding_saved#sales-findings", status_code=303)
+
+    @application.post("/dbms/sales/formal-report")
+    def dbms_sales_formal_report(client_id: int = Form(...), finding_ids: list[int] = Form([]),
+            session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        if not finding_ids:
+            raise HTTPException(status_code=422, detail="Select at least one complete formal Sales finding.")
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        findings = list(session.scalars(select(SalesAuditFinding).where(SalesAuditFinding.id.in_(set(finding_ids)),
+            SalesAuditFinding.engagement_id == engagement_id, SalesAuditFinding.client_id == client_id)))
+        if len(findings) != len(set(finding_ids)):
+            raise HTTPException(status_code=404, detail="A finding is unavailable in this engagement.")
+        lines, citations = [], {}
+        for item in findings:
+            exception = session.get(SalesAuditException, item.exception_record_id)
+            paper = session.get(SalesWorkingPaper, item.working_paper_id)
+            required = (item.title, item.criteria, item.condition, item.cause, item.effect, item.recommendation,
+                        item.management_response, item.responsible_person, item.target_completion_date)
+            if exception is None or exception.classification != "confirmed_control_deficiency" or paper is None or paper.review_status not in {"submitted", "approved"} or paper.conclusion_type != "control_deficiency" or any(not value for value in required):
+                raise HTTPException(status_code=409, detail=f"Finding {item.finding_id} is incomplete or lacks a confirmed exception and reviewed working paper.")
+            if not re.fullmatch(r"(?:STAFF-[0-9]{3}|ROLE-[A-Z0-9_-]{2,24})", item.responsible_person):
+                raise HTTPException(status_code=422, detail=f"Finding {item.finding_id} needs a synthetic responsible person.")
+            refs = json.loads(item.supporting_evidence_json)
+            citation_ids = []
+            for ref in refs:
+                document = session.get(Document, ref["document_id"])
+                path = (storage_root / document.storage_path).resolve() if document else None
+                if document is None or document.client_id != client_id or document.service_line != "audit" or path is None or storage_root.resolve() not in path.parents or not path.is_file():
+                    raise HTTPException(status_code=409, detail=f"Evidence DOC-{ref['document_id']} is unavailable.")
+                if document.id not in citations:
+                    citations[document.id] = DraftCitation(document_id=document.id, chunk_id=f"D{document.id}:C0",
+                        source_excerpt=path.read_text(encoding="utf-8")[:5000])
+                citation_ids.append(citations[document.id].chunk_id)
+            citation_text = " ".join(f"[{cid}]" for cid in citation_ids)
+            lines.extend([
+                f"Finding {item.finding_id}: {item.title} {citation_text}",
+                f"Criteria: {item.criteria} {citation_text}", f"Condition: {item.condition} {citation_text}",
+                f"Cause: {item.cause} {citation_text}", f"Effect: {item.effect} {citation_text}",
+                f"Risk: {item.risk_rating} {citation_text}", f"Recommendation: {item.recommendation} {citation_text}",
+                f"Management response: {item.management_response} {citation_text}",
+                f"Responsible person: {item.responsible_person} {citation_text}",
+                f"Target date: {item.target_completion_date} {citation_text}",
+                f"Working paper: {paper.working_paper_id} {citation_text}",
+            ])
+        begin_write(session)
+        draft = Draft(client_id=client_id, service_line="audit", draft_type="dbms_sales_caat_report",
+            content="\n\n".join(lines), status="draft", prepared_by=user.id)
+        session.add(draft); session.flush()
+        for citation in citations.values(): citation.draft_id = draft.id; session.add(citation)
+        for item in findings: item.report_draft_id = draft.id; item.status = "reported"
+        audit_event(session, user.id, "dbms_sales_report_created", {"draft_id": draft.id, "client_id": client_id,
+            "finding_count": len(findings), "finding_ids": [item.finding_id for item in findings]})
+        return RedirectResponse(f"/drafts#draft-{draft.id}", status_code=303)
+
+    @application.post("/dbms/sales/evidence")
+    async def dbms_sales_upload(client_id: int = Form(...), category: str = Form(...),
+                             file: UploadFile | None = File(None),
+                             session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if category not in DBMS_SALES_CATEGORIES:
+            raise HTTPException(status_code=422, detail="Unknown Sales evidence category.")
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "upload_denied", {"client_id": client_id, "service_line": "audit"})
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        if file is None or not file.filename or Path(file.filename).suffix.lower() != ".csv":
+            raise HTTPException(status_code=415, detail="Upload a synthetic CSV file for this evidence category.")
+        raw_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
+        if len(raw_bytes) > MAX_UPLOAD_BYTES:
+            raise HTTPException(status_code=413, detail="The evidence file exceeds the 1 MiB limit.")
+        try:
+            raw_text = await run_in_threadpool(extract_text, raw_bytes, ".csv")
+        except ExtractionError:
+            raise HTTPException(status_code=422, detail="The CSV could not be read.") from None
+        scan = scan_text(raw_text)
+        try:
+            parsed_rows, missing_columns = parse_dbms_csv(scan.redacted_text, category)
+        except (ValueError, csv.Error, UnicodeError):
+            raise HTTPException(status_code=422, detail="The CSV could not be parsed. Check its delimiter, encoding and header row.") from None
+        if missing_columns:
+            raise HTTPException(status_code=422, detail=f"Missing required column(s): {', '.join(missing_columns)}. The upload was not stored.")
+        duplicate_count = invalid_rows = 0
+        seen_keys = set()
+        for row in parsed_rows:
+            if "__extra_cells__" in row or any(not row.get(field, "").strip() for field in DBMS_REQUIRED_FIELDS[category]):
+                invalid_rows += 1
+            key = tuple(row.get(field, "").strip().casefold() for field in DBMS_KEY_FIELDS[category])
+            if all(key) and key in seen_keys:
+                duplicate_count += 1
+            if all(key):
+                seen_keys.add(key)
+        begin_write(session)
+        if assigned_client(session, user, client_id, "audit") is None:
+            audit_event(session, user.id, "upload_denied", {"client_id": client_id, "reason": "assignment"})
+            raise HTTPException(status_code=403, detail="The Audit engagement is no longer active.")
+        document_id = uuid4().hex
+        relative_path = Path("documents") / str(client_id) / "audit" / f"document_{document_id}.csv"
+        absolute_path = storage_root / relative_path
+        digest = hashlib.sha256(scan.redacted_text.encode("utf-8")).hexdigest()
+        document = Document(
+            client_id=client_id, service_line="audit", filename=f"document_{document_id}.csv",
+            classification=scan.classification, storage_path=relative_path.as_posix(), content_hash=digest,
+            ingestion_status="redacted" if scan.findings else "accepted", created_by=user.id,
+        )
+        try:
+            absolute_path.parent.mkdir(parents=True, exist_ok=True)
+            absolute_path.write_text(scan.redacted_text, encoding="utf-8")
+            session.add(document)
+            session.flush()
+            session.add(DbmsEvidence(document_id=document.id, client_id=client_id,
+                                     evidence_category=category, created_by=user.id,
+                                     upload_status="review_required" if duplicate_count or invalid_rows else "accepted",
+                                     record_count=len(parsed_rows), duplicate_count=duplicate_count,
+                                     invalid_row_count=invalid_rows))
+            session.add(AuditLog(actor_user_id=user.id,
+                event_type="ingestion_redacted" if scan.findings else "ingestion_accepted",
+                metadata_json=json.dumps({"document_id": document.id, "client_id": client_id,
+                    "service_line": "audit", "classification": scan.classification,
+                    "finding_count": scan.finding_count, "categories": scan.categories}, sort_keys=True)))
+            audit_event(session, user.id, "dbms_sales_evidence_uploaded", {
+                "document_id": document.id, "client_id": client_id, "category": category,
+                "record_count": len(parsed_rows), "duplicate_count": duplicate_count,
+                "invalid_row_count": invalid_rows,
+            })
+        except Exception:
+            session.rollback()
+            absolute_path.unlink(missing_ok=True)
+            raise HTTPException(status_code=500, detail="The scanned evidence could not be stored.") from None
+        return RedirectResponse(f"/dbms/sales?client_id={client_id}&notice=uploaded", status_code=303)
+
+    def dbms_sales_run_data(session: Session, user: User, client_id: int, office_start: str,
+                         office_end: str, weekdays: list[str]):
+        evidence, documents = dbms_sales_inputs(session, user, client_id)
+        if not any(text.strip() for text in evidence.values()):
+            raise HTTPException(status_code=409, detail="Upload at least one Sales evidence CSV before running checks.")
+        try:
+            selected_days = tuple(int(day) for day in weekdays)
+            findings = run_sales_caats(evidence, office_start=office_start, office_end=office_end,
+                                    weekdays=selected_days)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+        return evidence, documents, findings, selected_days
+
+    @application.post("/dbms/sales/run", response_class=HTMLResponse)
+    def dbms_sales_run(request: Request, client_id: int = Form(...), office_start: str = Form("09:00"),
+                    office_end: str = Form("18:00"), weekdays: list[str] = Form(["0", "1", "2", "3", "4"]),
+                    session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        try:
+            _, evidence_documents, findings, selected_days = dbms_sales_run_data(
+                session, user, client_id, office_start, office_end, weekdays)
+        except HTTPException as exc:
+            if exc.status_code in {409, 422}:
+                return render_dbms_sales(request, session, user, client_id=client_id, error=exc.detail,
+                    office_start=office_start, office_end=office_end, status_code=exc.status_code)
+            raise
+        begin_write(session)
+        engagement_id = session.scalar(select(Engagement.id).where(Engagement.client_id == client_id,
+            Engagement.user_id == user.id, Engagement.service_line == "audit", Engagement.status == "active"))
+        for item in findings:
+            identity = "\0".join((item.rule, item.evidence_category, item.evidence))
+            exception_id = "SAX-" + hashlib.sha256(identity.encode("utf-8")).hexdigest()[:16].upper()
+            record = session.scalar(select(SalesAuditException).where(
+                SalesAuditException.engagement_id == engagement_id, SalesAuditException.exception_id == exception_id))
+            if record is None:
+                record = SalesAuditException(exception_id=exception_id, engagement_id=engagement_id,
+                    client_id=client_id, rule=item.rule, title=item.title, risk_level=item.risk_level,
+                    description=item.evidence, recommendation=item.recommendation,
+                    evidence_category=item.evidence_category,
+                    source_document_id=evidence_documents.get(item.evidence_category).id if evidence_documents.get(item.evidence_category) else None,
+                    transaction_reference=item.involved_person_id or "")
+                session.add(record)
+            else:
+                record.title, record.risk_level, record.description = item.title, item.risk_level, item.evidence
+                record.recommendation, record.source_document_id = item.recommendation, evidence_documents.get(item.evidence_category).id if evidence_documents.get(item.evidence_category) else None
+                record.updated_at = utc_now()
+        audit_event(session, user.id, "dbms_sales_caats_run", {
+            "client_id": client_id, "finding_count": len(findings),
+            "rules": sorted({finding.rule for finding in findings}),
+        })
+        return render_dbms_sales(request, session, user, client_id=client_id, findings=findings,
+            office_start=office_start, office_end=office_end, weekdays=selected_days)
+
+    @application.post("/dbms/sales/report")
+    async def dbms_sales_report(request: Request, client_id: int = Form(...), office_start: str = Form("09:00"),
+                             office_end: str = Form("18:00"), weekdays: list[str] = Form(["0", "1", "2", "3", "4"]),
+                             session: Session = Depends(db_session), user: User = Depends(require_audit)):
+        if assigned_client(session, user, client_id, "audit") is None:
+            raise HTTPException(status_code=403, detail="No active Audit engagement for this client.")
+        raise HTTPException(status_code=409, detail="CAAT flags cannot be reported directly. Investigate exceptions, submit a supported working paper and create a formal finding first.")
+
     @application.get("/documents/upload", response_class=HTMLResponse)
     def upload_page(request: Request, session: Session = Depends(db_session), user: User = Depends(require_staff)):
         choices = user_engagement_choices(session, user)
@@ -1122,6 +3292,14 @@ def create_app(
             elif not approved_only:
                 query = query.where(Draft.prepared_by == user.id, Draft.status != "approved")
         drafts = session.scalars(query.order_by(Draft.created_at.desc())).all()
+        if user.role == "partner":
+            linked_purchase_reports = {item.draft_id: item.engagement_id for item in session.scalars(
+                select(PurchaseAuditReport).where(PurchaseAuditReport.draft_id.in_(
+                    [draft.id for draft in drafts if draft.draft_type == "dbms_purchase_caat_report"]))) }
+            drafts = [draft for draft in drafts if draft.draft_type != "dbms_purchase_caat_report"
+                or (linked_purchase_reports.get(draft.id) is not None and session.scalar(select(Engagement.id).where(
+                    Engagement.id == linked_purchase_reports[draft.id], Engagement.review_partner_id == user.id,
+                    Engagement.service_line == "audit", Engagement.status == "active")) is not None)]
         citation_map = {draft.id: scoped_citations(session, draft) for draft in drafts}
         history_drafts = [draft for draft in drafts if user.role == "partner" or draft.prepared_by == user.id]
         versions, reviews = report_history(session, history_drafts)
@@ -1208,8 +3386,18 @@ def create_app(
         if department:
             query = query.where(Draft.service_line == department)
         drafts = session.scalars(query.order_by(Draft.created_at)).all()
+        assigned_purchase_engagements = select(Engagement.id).where(Engagement.review_partner_id == user.id,
+            Engagement.service_line == "audit", Engagement.status == "active")
+        assigned_purchase_reports = {item.draft_id for item in session.scalars(select(PurchaseAuditReport).where(
+            PurchaseAuditReport.engagement_id.in_(assigned_purchase_engagements),
+            PurchaseAuditReport.prepared_by != user.id))}
+        drafts = [draft for draft in drafts if draft.draft_type != "dbms_purchase_caat_report"
+            or draft.id in assigned_purchase_reports]
         versions, reviews = report_history(session, drafts)
         drafts = [draft for draft in drafts if versions[draft.id]]
+        sales_report_drafts = [draft for draft in drafts if draft.draft_type == "dbms_sales_caat_report"]
+        purchase_report_drafts = [draft for draft in drafts if draft.draft_type == "dbms_purchase_caat_report"]
+        drafts = [draft for draft in drafts if draft.draft_type not in {"dbms_sales_caat_report", "dbms_purchase_caat_report"}]
         fee_query = select(AuditFeeProposal, Draft, Client.name, User.username).join(
             Draft, Draft.id == AuditFeeProposal.draft_id
         ).join(Client, Client.id == Draft.client_id).join(User, User.id == Draft.prepared_by).join(
@@ -1227,14 +3415,104 @@ def create_app(
             fee_draft.id: StoredAuditReport.model_validate_json(fee_draft.content)
             for _, fee_draft, _, _ in fee_review_items
         }
+        hr_working_papers = partner_hr_working_paper_queue(session, user) if department in (None, "audit") else {
+            "hr_working_papers": [], "hr_wp_clients": {}, "hr_wp_preparers": {},
+            "hr_wp_exceptions": {}, "hr_wp_documents": {}, "hr_wp_history": {}, "hr_wp_submitted_at": {},
+        }
+        sales_working_papers = []
+        if department in (None, "audit") and user.role == "partner":
+            assigned_sales_clients = select(Engagement.client_id).where(Engagement.user_id == user.id,
+                Engagement.service_line == "audit", Engagement.status == "active")
+            sales_rows = session.execute(select(SalesWorkingPaper, Client.name, User.username, SalesAuditException)
+                .join(Client, Client.id == SalesWorkingPaper.client_id)
+                .join(User, User.id == SalesWorkingPaper.prepared_by)
+                .join(SalesAuditException, SalesAuditException.id == SalesWorkingPaper.exception_record_id)
+                .where(SalesWorkingPaper.client_id.in_(assigned_sales_clients),
+                    SalesWorkingPaper.prepared_by != user.id, SalesWorkingPaper.review_status.in_(("submitted", "approved")),
+                    client_available()).order_by(SalesWorkingPaper.updated_at.desc())).all()
+            for paper, client_name, preparer, exception in sales_rows:
+                docs = []
+                for ref in json.loads(paper.evidence_references_json):
+                    doc = session.scalar(select(Document).join(DbmsEvidence, DbmsEvidence.document_id == Document.id)
+                        .where(Document.id == ref["document_id"], Document.client_id == paper.client_id,
+                            Document.service_line == "audit", DbmsEvidence.evidence_category.in_(DBMS_SALES_CATEGORIES)))
+                    if doc is not None: docs.append(doc)
+                history = []
+                for log, actor_name in session.execute(select(AuditLog, User.username).outerjoin(User,
+                    User.id == AuditLog.actor_user_id).where(AuditLog.event_type.in_(
+                    ("dbms_sales_working_paper_saved", "dbms_sales_working_paper_submitted", "dbms_sales_working_paper_reviewed")))
+                    .order_by(AuditLog.created_at, AuditLog.id)).all():
+                    try: meta = json.loads(log.metadata_json)
+                    except (TypeError, ValueError): continue
+                    if meta.get("working_paper_id") != paper.working_paper_id: continue
+                    action = "Submitted" if log.event_type == "dbms_sales_working_paper_submitted" else ("Saved" if log.event_type == "dbms_sales_working_paper_saved" else str(meta.get("decision", "reviewed")).title())
+                    history.append({"action": action, "actor": actor_name or "Unknown user", "created_at": log.created_at, "comments": meta.get("comments", "")})
+                sales_working_papers.append({"paper": paper, "client": client_name, "preparer": preparer,
+                    "exception": exception, "documents": docs, "history": history})
+        purchase_working_papers = []
+        if department in (None, "audit") and user.role == "partner":
+            assigned_purchase_engagements = select(Engagement.id).where(Engagement.review_partner_id == user.id,
+                Engagement.service_line == "audit", Engagement.status == "active")
+            purchase_rows = session.execute(select(PurchaseWorkingPaper, Client.name, User.username, PurchaseAuditException)
+                .join(Client, Client.id == PurchaseWorkingPaper.client_id)
+                .join(User, User.id == PurchaseWorkingPaper.prepared_by)
+                .join(PurchaseAuditException, PurchaseAuditException.id == PurchaseWorkingPaper.exception_record_id)
+                .where(PurchaseWorkingPaper.engagement_id.in_(assigned_purchase_engagements),
+                    PurchaseWorkingPaper.prepared_by != user.id,
+                    PurchaseWorkingPaper.review_status.in_(("submitted", "returned", "approved")), client_available())
+                .order_by(PurchaseWorkingPaper.updated_at.desc())).all()
+            for paper, client_name, preparer, exception in purchase_rows:
+                assigned_engagement = session.get(Engagement, paper.engagement_id)
+                docs = []
+                for ref in json.loads(paper.evidence_references_json):
+                    evidence_query = select(Document).join(DbmsEvidence, DbmsEvidence.document_id == Document.id).where(
+                        Document.id == ref["document_id"], Document.client_id == paper.client_id,
+                        Document.service_line == "audit", DbmsEvidence.evidence_category.in_(DBMS_PURCHASE_CATEGORIES))
+                    evidence_query = evidence_query.where(DbmsEvidence.created_by == assigned_engagement.user_id)
+                    doc = session.scalar(evidence_query)
+                    if doc is not None:
+                        docs.append(doc)
+                history = []
+                for log, actor_name in session.execute(select(AuditLog, User.username).outerjoin(User,
+                        User.id == AuditLog.actor_user_id).where(AuditLog.event_type.in_(
+                        ("dbms_purchase_working_paper_saved", "dbms_purchase_working_paper_submitted",
+                         "dbms_purchase_working_paper_reviewed"))).order_by(AuditLog.created_at, AuditLog.id)).all():
+                    try:
+                        metadata = json.loads(log.metadata_json)
+                    except (TypeError, ValueError):
+                        continue
+                    if metadata.get("working_paper_id") != paper.working_paper_id:
+                        continue
+                    if log.event_type == "dbms_purchase_working_paper_submitted":
+                        action = "Resubmitted" if int(metadata.get("review_cycle", 1)) > 1 else "Submitted"
+                    elif log.event_type == "dbms_purchase_working_paper_reviewed":
+                        action = str(metadata.get("decision", "reviewed")).title()
+                    else:
+                        action = "Saved"
+                    history.append({"action": action, "actor": actor_name or "Unknown user",
+                        "created_at": log.created_at, "comments": metadata.get("comments", ""),
+                        "review_cycle": metadata.get("review_cycle")})
+                latest_submission = next((event["created_at"] for event in reversed(history)
+                    if event["action"] in {"Submitted", "Resubmitted"}), None)
+                purchase_working_papers.append({"paper": paper, "client": client_name,
+                    "preparer": preparer, "exception": exception, "documents": docs, "history": history,
+                    "latest_submission": latest_submission})
         return templates.TemplateResponse(request, "approvals.html", {
             "user": user, "drafts": drafts, "versions": versions, "reviews": reviews,
+            "sales_report_drafts": sales_report_drafts,
+            "purchase_report_drafts": purchase_report_drafts,
             "status_labels": STATUS_LABELS, "departments": departments, "department": department,
             "cosec_report_type": COSEC_REPORT,
             "audit_reports": {draft.id: StoredAuditReport.model_validate_json(versions[draft.id][0].content)
-                              for draft in drafts if draft.draft_type in AUDIT_REPORT_TYPES},
+                              for draft in [*drafts, *sales_report_drafts] if draft.draft_type in AUDIT_REPORT_TYPES},
             "fee_review_items": fee_review_items,
             "fee_reports": fee_reports,
+            "show_hr_working_papers": department in (None, "audit"),
+            "show_sales_working_papers": department in (None, "audit") and user.role == "partner",
+            "sales_working_papers": sales_working_papers,
+            "show_purchase_working_papers": department in (None, "audit") and user.role == "partner",
+            "purchase_working_papers": purchase_working_papers,
+            **hr_working_papers,
         }, headers={"Cache-Control": "no-store"})
 
     @application.post("/drafts/{draft_id}/audit-fee/submit")
@@ -1382,6 +3660,36 @@ def create_app(
         draft = load_report(session, user, draft_id)
         if draft.prepared_by != user.id:
             reject_transition(session, user, draft_id, "submit", 403, "Only the preparer can submit this report.")
+        purchase_report = None
+        purchase_partner_id = None
+        purchase_results = None
+        if draft.draft_type == "dbms_purchase_caat_report":
+            if user.role != "audit_staff":
+                reject_transition(session, user, draft_id, "submit", 403, "Only the assigned Audit Staff member can submit this Purchase report.")
+            purchase_report = session.scalar(select(PurchaseAuditReport).where(PurchaseAuditReport.draft_id == draft.id,
+                PurchaseAuditReport.prepared_by == user.id, PurchaseAuditReport.client_id == draft.client_id))
+            # Older Purchase CAAT drafts predate the structured Purchase report
+            # record. Keep their established generic workflow available; all
+            # reports generated by the new Purchase report section have metadata
+            # and receive the stricter finding, evidence and assignment checks.
+            if purchase_report is not None:
+                engagement = session.scalar(select(Engagement).where(Engagement.id == purchase_report.engagement_id,
+                    Engagement.user_id == user.id, Engagement.client_id == draft.client_id,
+                    Engagement.service_line == "audit", Engagement.status == "active"))
+                if engagement is None or not engagement.review_partner_id:
+                    reject_transition(session, user, draft_id, "submit", 409, "Assign an independent partner to this Purchase Audit engagement before submission.")
+                partner = session.scalar(select(User).where(User.id == engagement.review_partner_id,
+                    User.role == "partner", User.is_active.is_(True)))
+                partner_engagement = session.scalar(select(Engagement.id).where(Engagement.user_id == engagement.review_partner_id,
+                    Engagement.client_id == draft.client_id, Engagement.service_line == "audit", Engagement.status == "active"))
+                if partner is None or partner_engagement is None or partner.id == user.id:
+                    reject_transition(session, user, draft_id, "submit", 409, "The assigned Purchase report partner is unavailable or not independent.")
+                purchase_partner_id = partner.id
+                try:
+                    linked_finding_ids = json.loads(purchase_report.finding_ids_json)
+                except (TypeError, ValueError):
+                    reject_transition(session, user, draft_id, "submit", 409, "Purchase report finding links are invalid.")
+                purchase_results = purchase_report_findings(session, engagement, linked_finding_ids, report_draft_id=draft.id)
         if draft.service_line == "cosec":
             if draft.draft_type == "local_search_answer":
                 reject_transition(session, user, draft_id, "submit", 409, "Create a CoSec report before requesting approval.")
@@ -1393,6 +3701,16 @@ def create_app(
             if partner_id is None:
                 reject_transition(session, user, draft_id, "submit", 409,
                                   "An active partner must be assigned to this CoSec engagement before submission.")
+        sales_partner_id = None
+        if draft.draft_type == "dbms_sales_caat_report":
+            sales_partner_id = session.scalar(select(User.id).join(Engagement, Engagement.user_id == User.id).where(
+                User.role == "partner", User.is_active.is_(True), User.id != user.id,
+                Engagement.client_id == draft.client_id, Engagement.service_line == "audit",
+                Engagement.status == "active",
+            ).limit(1))
+            if sales_partner_id is None:
+                reject_transition(session, user, draft_id, "submit", 409,
+                                  "An active partner must be assigned to this Sales audit engagement before submission.")
         if draft.status not in SUBMITTABLE:
             reject_transition(session, user, draft_id, "submit", 409, "Only a draft ready for review can be submitted.")
         citations = scoped_citations(session, draft)
@@ -1401,13 +3719,27 @@ def create_app(
             content = validate_report(draft.content, structured, citations)
         except ValueError:
             reject_transition(session, user, draft_id, "submit", 422, "Report content or source references failed validation.")
+        if purchase_report:
+            if not purchase_report_content_complete(content, purchase_results):
+                reject_transition(session, user, draft_id, "submit", 422, "Keep the overall conclusion and each linked Purchase finding in the report.")
         previous = current_version(session, draft_id)
         version = snapshot(draft_id, previous.number + 1 if previous else 1, content, citations, structured)
+        if purchase_report:
+            version.citations = purchase_report_version_citations(purchase_results, content)
         if not transition(session, draft, "submitted", content=content):
             reject_transition(session, user, draft_id, "submit", 409, "The report changed. Reload and try again.")
         session.add(version)
-        audit_event(session, user.id, "draft_submitted", {"draft_id": draft_id, "version": version.number})
-        return RedirectResponse(f"/drafts#draft-{draft_id}", status_code=303)
+        audit_event(session, user.id, "draft_submitted", {
+            "draft_id": draft_id, "version": version.number,
+            **({"client_id": draft.client_id, "service_line": draft.service_line,
+               "assigned_partner_id": sales_partner_id} if draft.draft_type == "dbms_sales_caat_report" else {}),
+            **({"engagement_id": purchase_report.engagement_id, "assigned_partner_id": purchase_partner_id,
+               "purchase_report": True} if purchase_report else {}),
+        })
+        destination = (f"/drafts?notice=Purchase%20audit%20report%20submitted#draft-{draft_id}"
+            if purchase_report else f"/drafts?notice=sales_report_submitted#draft-{draft_id}"
+            if draft.draft_type == "dbms_sales_caat_report" else f"/drafts#draft-{draft_id}")
+        return RedirectResponse(destination, status_code=303)
 
     @application.post("/drafts/{draft_id}/revise")
     def revise_report(
@@ -1454,6 +3786,19 @@ def create_app(
         preparer = session.get(User, draft.prepared_by)
         if draft.prepared_by == user.id or not preparer or STAFF_SERVICE.get(preparer.role) != draft.service_line:
             reject_transition(session, user, draft_id, action, 403, "An independent partner must review a departmental staff report.")
+        purchase_report = None
+        if draft.draft_type == "dbms_purchase_caat_report":
+            purchase_report = session.scalar(select(PurchaseAuditReport).where(PurchaseAuditReport.draft_id == draft.id,
+                PurchaseAuditReport.prepared_by == draft.prepared_by, PurchaseAuditReport.client_id == draft.client_id))
+            assigned_engagement = session.scalar(select(Engagement).where(
+                Engagement.id == purchase_report.engagement_id, Engagement.review_partner_id == user.id,
+                Engagement.client_id == draft.client_id, Engagement.service_line == "audit",
+                Engagement.status == "active")) if purchase_report else None
+            partner_engagement = session.scalar(select(Engagement.id).where(Engagement.user_id == user.id,
+                Engagement.client_id == draft.client_id, Engagement.service_line == "audit", Engagement.status == "active"))
+            if ((purchase_report is not None and assigned_engagement is None)
+                    or partner_engagement is None or user.role != "partner"):
+                reject_transition(session, user, draft_id, action, 403, "Only the partner assigned to this Purchase engagement can review its report.")
         required, target = {
             "review": ("submitted", "under_review"),
             "approve": ("under_review", "approved"),
@@ -1462,9 +3807,17 @@ def create_app(
         submitted = current_version(session, draft_id)
         if draft.status != required or submitted is None or submitted.number != version:
             reject_transition(session, user, draft_id, action, 409, "The report status or version changed. Open the review queue.")
+        if purchase_report and action in {"review", "approve"}:
+            try:
+                linked_finding_ids = json.loads(purchase_report.finding_ids_json)
+            except (TypeError, ValueError):
+                reject_transition(session, user, draft_id, action, 409, "Purchase report finding links are invalid.")
+            purchase_report_findings(session, assigned_engagement, linked_finding_ids, report_draft_id=draft.id)
         safe_comments = scan_text(comments).redacted_text.strip()
         if action == "reject" and not safe_comments:
             reject_transition(session, user, draft_id, action, 422, "Review comments are required when rejecting a report.")
+        if purchase_report and action == "reject":
+            target = "returned"
         if not transition(session, draft, target):
             reject_transition(session, user, draft_id, action, 409, "The report changed. Open the review queue.")
         approval = Approval(draft_id=draft_id, reviewer_id=user.id, decision=target, comments=safe_comments)
@@ -1509,6 +3862,24 @@ def create_app(
                          for c in scoped_citations(session, draft)]
         if not citations:
             reject_transition(session, user, draft_id, "export", 409, "Report citation check failed.")
+        if draft.draft_type == "dbms_purchase_caat_report":
+            purchase_report = session.scalar(select(PurchaseAuditReport).where(PurchaseAuditReport.draft_id == draft.id))
+            engagement = session.get(Engagement, purchase_report.engagement_id) if purchase_report else None
+            if (version is None or approved_version is None or purchase_report is None or engagement is None
+                    or approved_version.reviewer_id != engagement.review_partner_id
+                    or engagement.client_id != draft.client_id or engagement.service_line != "audit"):
+                reject_transition(session, user, draft_id, "export", 409, "This Purchase report does not have approval from its assigned engagement partner.")
+            preparer = session.get(User, draft.prepared_by)
+            reviewer = session.get(User, approved_version.reviewer_id)
+            audit_event(session, user.id, "draft_exported", {"draft_id": draft.id,
+                "version": version.number, "report_type": "purchase_audit", "reviewer_id": approved_version.reviewer_id})
+            return templates.TemplateResponse(request, "purchase_audit_export.html", {
+                "draft": draft, "client": session.get(Client, draft.client_id), "report_content": content,
+                "version_number": version.number, "approval": approved_version,
+                "preparer": preparer.username if preparer else "Audit staff",
+                "reviewer": reviewer.username if reviewer else "Partner", "citations": citations,
+            }, headers={"Content-Disposition": f'attachment; filename="purchase-audit-report-{draft.id}-v{version.number}.html"',
+                "Cache-Control": "no-store"})
         audit_event(session, user.id, "draft_exported", {"draft_id": draft.id})
         if draft.service_line == "cosec":
             approval = approved_version if version is not None else legacy_approval
@@ -1526,7 +3897,7 @@ def create_app(
             return templates.TemplateResponse(request, "system_audit_export.html", {
                 "audit_report": StoredAuditReport.model_validate_json(content),
                 "audit_profile": AUDIT_REPORT_TYPES[draft.draft_type],
-                "report_label": f"Draft {draft.id} · Document {citations[0]['document_id']}",
+                "report_label": f"Draft {draft.id} Â· Document {citations[0]['document_id']}",
             }, headers={
                 "Content-Disposition": f'attachment; filename="system-audit-{draft.id}.html"',
                 "Cache-Control": "no-store",
@@ -1587,15 +3958,20 @@ def create_app(
                     "code": 409, "heading": "Independence review required",
                     "message": "This client has audit and non-audit work. Record a partner independence review before assigning the engagement.",
                 }, status_code=409)
-        existing = session.scalar(select(Engagement.id).where(
+        existing = session.scalar(select(Engagement).where(
             Engagement.user_id == user_id, Engagement.client_id == client_id,
             Engagement.service_line == service_line,
         ))
         if existing is None:
-            session.add(Engagement(user_id=user_id, client_id=client_id, service_line=service_line))
+            existing = Engagement(user_id=user_id, client_id=client_id, service_line=service_line,
+                review_partner_id=user.id if service_line == "audit" else None)
+            session.add(existing)
+        elif service_line == "audit":
+            existing.review_partner_id = user.id
             session.flush()
         audit_event(session, user.id, "engagement_assigned", {
             "client_id": client_id, "user_id": user_id, "service_line": service_line,
+            "review_partner_id": user.id if service_line == "audit" else None,
         })
         return RedirectResponse("/admin/engagements?notice=Engagement%20assigned", status_code=303)
 

@@ -1,0 +1,4 @@
+invoice_id,po_id,grn_id,supplier_id,quantity,amount,created_by
+INV-001,PO-001,GRN-001,SUP-001,10,1200,STAFF-004
+INV-001,PO-001,GRN-001,SUP-001,10,1200,STAFF-004
+INV-002,PO-002,GRN-002,SUP-002,5,500,STAFF-004

@@ -1,0 +1,3 @@
+change_id,changed_at,changed_by,record_type,record_id,field,old_value,new_value
+CHG-001,2026-12-01T20:15:00,STAFF-006,Supplier,SUP-001,bank_ref,MASKED-BANK-001,MASKED-BANK-099
+CHG-002,2026-12-02T10:00:00,STAFF-003,PurchaseOrder,PO-001,amount,1000,1200

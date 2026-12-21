@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Approved Purchase Audit Report {{ draft.id }} v{{ version_number }}</title>
+  <style>
+    body { font: 16px/1.5 system-ui, sans-serif; color: #17212b; margin: 2rem auto; max-width: 960px; padding: 0 1rem; }
+    h1, h2 { color: #12344d; } pre { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; }
+    .approval, .citation { border: 1px solid #b8c8d3; border-radius: .5rem; padding: 1rem; margin: 1rem 0; }
+    .meta { color: #344a59; }
+  </style>
+</head>
+<body>
+  <h1>Purchase Audit Report</h1>
+  <p class="meta">{{ client.name }} · Report draft {{ draft.id }} · Approved version {{ version_number }}</p>
+  <section class="approval" aria-label="Approval details">
+    <h2>Partner approval</h2>
+    <p>Prepared by {{ preparer }}. Approved by {{ reviewer }} on {{ approval.created_at | malaysia_time }} MYT.</p>
+    {% if approval.comments %}<p><strong>Partner comments:</strong> {{ approval.comments }}</p>{% endif %}
+  </section>
+  <section aria-label="Report content"><h2>Report</h2><pre>{{ report_content }}</pre></section>
+  <section aria-label="Evidence citation snapshot"><h2>Evidence citations saved with version {{ version_number }}</h2>
+    {% for citation in citations %}<article class="citation"><p><strong>{{ citation.chunk_id }}</strong> · {{ citation.category }} · {{ citation.filename }}</p>
+      <p>Finding(s): {{ citation.finding_ids | join(', ') }} · Working paper(s): {{ citation.working_papers | join(', ') }}</p>
+      {% if citation.source_references %}<p>Source references: {{ citation.source_references | join(', ') }}</p>{% endif %}
+      <pre>{{ citation.source_excerpt }}</pre></article>
+    {% else %}<p>No citations were saved for this approved report version.</p>{% endfor %}
+  </section>
+</body>
+</html>

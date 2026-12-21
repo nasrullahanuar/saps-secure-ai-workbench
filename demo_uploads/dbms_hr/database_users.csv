@@ -1,0 +1,5 @@
+db_user_id,staff_id,status,role
+DB-USER-001,STAFF-002,Active,PayrollEditor
+DB-USER-002,STAFF-001,Active,Reader
+DB-USER-003,STAFF-001,Active,Reader
+DB-USER-004,,Active,Reader

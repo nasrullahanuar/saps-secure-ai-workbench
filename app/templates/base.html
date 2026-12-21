@@ -41,6 +41,7 @@
             ("/dashboard#documents", module.documents), ("/documents/upload", "Upload"),
             ("/ai/" ~ module.slug, module.title), ("/search", "Search / Chat"), ("/drafts", "My Drafts"),
           ] %}
+        {% if user.role == "audit_staff" %}{% set nav = nav + [("/dbms/hr", "DBMS audit - HR"), ("/dbms/purchase", "DBMS audit - Purchase"), ("/dbms/sales", "DBMS audit - Sales")] %}{% endif %}
         {% elif user.role == "partner" %}
           {% set nav = [
             ("/approvals", "Approvals"), ("/drafts", "Approved Reports"), ("/admin/engagements", "Engagements"),
@@ -104,7 +105,7 @@
       <details class="app-help-widget" data-app-help>
         <summary class="app-help-launcher" data-help-toggle aria-controls="app-help-panel">Ask app help</summary>
         <section class="app-help-panel" id="app-help-panel" data-help-panel aria-label="Workbench app help chat">
-          <header class="app-help-header"><div><strong>Workbench help</strong><span>Answers from your role's manuals</span></div><button type="button" class="btn-icon" data-help-close aria-label="Close help chat">×</button></header>
+          <header class="app-help-header"><div><strong>Workbench help</strong><span>Answers from your role's manuals</span></div><button type="button" class="btn-icon" data-help-close aria-label="Close help chat">Ã—</button></header>
           <div class="app-help-messages" data-help-messages role="log" aria-live="polite"><p class="help-message help-assistant">Ask how to use the workbench, audit tasks, approvals or reminders. Please do not include client information or passwords.</p></div>
           <form class="app-help-form" data-help-form action="/help/chat" method="post" hx-boost="false">
             <label class="sr-only" for="app-help-question">Your app question</label>

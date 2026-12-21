@@ -1,0 +1,3 @@
+transaction_id,approver_id,decision
+PO-001,STAFF-002,Approved
+PAY-001,STAFF-005,Approved

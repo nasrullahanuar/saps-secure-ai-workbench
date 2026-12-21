@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block document_title %}HR Working Paper Review | SAPS Secure AI Workbench{% endblock %}
+{% block topbar_title %}Audit / HR working paper review{% endblock %}
+{% block content %}
+<section class="page-heading"><div><p class="eyebrow">Independent partner review</p><h1>Submitted HR working papers</h1><p>Review work prepared under an Audit engagement assigned to you. The paper conclusion remains the auditor’s documented conclusion.</p></div><a class="btn btn-secondary" href="/approvals#hr-working-papers">Return to Approvals</a></section>
+<section class="card card-body" aria-label="HR working paper queue">
+  {% include 'partials/hr_working_paper_review.html' %}
+</section>
+{% endblock %}

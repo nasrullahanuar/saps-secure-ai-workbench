@@ -1,0 +1,3 @@
+po_id,supplier_id,quantity,amount,created_by,approved_by,approval_status
+PO-001,SUP-001,10,1000,STAFF-001,STAFF-002,Approved
+PO-002,SUP-002,5,500,STAFF-003,STAFF-003,Approved

@@ -1,4 +1,204 @@
 [[releases]]
+version = "0.6.33"
+date = 2026-12-21
+title = "Stabilise local regression test environments"
+changes = [
+  "Set local public-host and tunnel overrides in the shared pytest startup fixture so an inherited classroom tunnel cannot make HTTP test sessions use Secure cookies.",
+  "Keep MFA enabled in tests and preserve public-host Secure-cookie behavior checks; no deployment session or permission behavior changes.",
+]
+[[releases]]
+version = "0.6.32"
+date = 2026-12-20
+title = "Add cited Purchase report generation and partner approval"
+changes = [
+  "Generate a Purchase-specific report from persisted plans, confirmed findings, eligible working papers and scoped evidence citations.",
+  "Add draft editing, submission to the exact assigned partner, comment-required return, revision/resubmission version history, partner approval and approved-version-only export.",
+  "Revalidate finding, working-paper, evidence and engagement links at submission and review; preserve citation metadata and audit events.",
+]
+[[releases]]
+version = "0.6.31"
+date = 2026-12-20
+title = "Add persisted Purchase formal finding drafts"
+changes = [
+  "Add one engagement-scoped Purchase finding per confirmed exception, linked to its plan, eligible reviewed working paper and scoped evidence references.",
+  "Validate required finding content, risk, responsible person, target date, exception classification, working-paper eligibility and evidence scope; record draft creation and updates in the audit log.",
+  "Add a Purchase Findings workspace section and document that cited report generation and partner report approval remain outside this phase.",
+]
+[[releases]]
+version = "0.6.30"
+date = 2026-12-20
+title = "Strengthen independent Purchase working-paper review"
+changes = [
+  "Add an optional engagement reviewer link through an additive migration; backfill legacy assignments only when one active partner is unambiguous.",
+  "Require the assigned partner's exact active engagement and reject self-review; revalidate Purchase plan, exception, evidence and conclusion links before approval.",
+  "Separate pending, returned and approved Purchase papers in the partner queue with preparer, submission time and Malaysia-time review history.",
+  "Record review-cycle numbers and dated reviewer decisions, require comments for returns, and test cross-engagement access and revision history alongside HR/Sales regressions.",
+]
+[[releases]]
+version = "0.6.29"
+date = 2026-12-20
+title = "Add Purchase audit working papers and partner review"
+changes = [
+  "Add engagement/plan/exception-linked Purchase working papers with original, corroborating and additional evidence references.",
+  "Validate required fields and conclusion consistency; lock submitted and approved papers and permit revision after partner return.",
+  "Add an assigned-partner Purchase working-paper queue with review history, approval/return comments, audit events and lifecycle regression coverage.",
+]
+[[releases]]
+version = "0.6.28"
+date = 2026-12-20
+title = "Persist and investigate Purchase audit exceptions"
+changes = [
+  "Persist Purchase CAAT exceptions with stable engagement-scoped identifiers, source evidence and relevant transaction references; repeated runs update existing exceptions.",
+  "Add a scoped Purchase exception investigation form with notes, management explanations, corroborating evidence, three auditor classifications and immutable investigation event history.",
+  "Require corroborating evidence and auditor notes when changing an unresolved evidence gap to a confirmed control deficiency; add Purchase, HR and Sales regression coverage and update Purchase guidance.",
+]
+[[releases]]
+version = "0.6.27"
+date = 2026-12-20
+title = "Add persisted Purchase audit planning"
+changes = [
+  "Add one engagement-linked Purchase audit plan with a period, objectives, scope, criteria, risk likelihood and impact, expected controls, procedures and evidence requirements.",
+  "Validate assigned auditor access, required plan content, risk ratings and audit dates; record plan create and update events.",
+  "Add Purchase planning workflow tests and update the Purchase user and system guidance.",
+]
+[[releases]]
+version = "0.6.26"
+date = 2026-12-20
+title = "Make Sales findings report review visible and reliable"
+changes = [
+  "Validate an active assigned Audit partner before submitting a formal Sales findings report and include engagement assignment details in its audit event.",
+  "Show submitted Sales findings reports in a dedicated partner queue with report citations, version history, review, return, resubmission and approval controls separate from working papers.",
+  "Confirm successful Sales report submission after the persisted transition and cover partner permissions, report history and approval-gated export in regression tests.",
+]
+[[releases]]
+version = "0.6.25"
+date = 2026-12-20
+title = "Display DBMS review history in Malaysia time"
+changes = [
+  "Convert HR and Sales working-paper preparation, submission and review-history timestamps from UTC to Asia/Kuala_Lumpur for display.",
+  "Show shared report review/version history in MYT while retaining UTC timestamps in storage and audit records.",
+  "Add timezone conversion coverage for aware UTC datetimes and naive SQLite datetime values; update user, audit and system guidance.",
+]
+[[releases]]
+version = "0.6.24"
+date = 2026-12-20
+title = "Add persisted Sales DBMS audit workflow"
+changes = [
+  "Add engagement-linked Sales audit planning, CSV quality counts, stable CAAT exceptions, investigation and evidence linking.",
+  "Add persisted Sales working papers and formal findings with conclusion and evidence gates, partner return/approval, and cited report drafts.",
+  "Add Sales-specific in-app guidance for all 12 implemented Sales CAAT rules and update the user, task and system documentation.",
+  "Add end-to-end synthetic Sales workflow, access, evidence validation and report review coverage while retaining the existing report approval workflow.",
+]
+[[releases]]
+version = "0.6.23"
+date = 2026-12-19
+title = "Integrate HR working papers into partner approvals"
+changes = [
+  "Show submitted and approved HR working papers in the assigned partner's existing Approvals queue with engagement, preparer, submission time, linked exception and full test details.",
+  "Allow partners with the matching active Audit assignment to open working-paper evidence while keeping other users denied.",
+  "Preserve return comments and append review decisions to the audit history across correction and resubmission rounds.",
+  "Add HR workflow coverage for queue visibility, scope restrictions, evidence inspection, return, resubmission and approval; update user and technical guidance.",
+]
+[[releases]]
+version = "0.6.22"
+date = 2026-12-19
+title = "Validate the complete HR audit lifecycle"
+changes = [
+  "Add positive and negative synthetic test cases for all 10 HR CAAT rules and verify row retention.",
+  "Extend workflow coverage for invalid evidence, stable exception traceability, classification gates, submitted-paper locks and source access permissions.",
+  "Run the full local regression suite: 124 passed and one optional live-Ollama test skipped.",
+  "Document expected and actual rule outcomes, end-to-end review/return/approval results, local test environment and remaining limits.",
+]
+[[releases]]
+version = "0.6.21"
+date = 2026-12-19
+title = "Add in-app HR audit knowledge base"
+changes = [
+  "Add navigable student guidance for HR audit planning, evidence, investigation, working papers, findings, reporting and partner review.",
+  "Document objective, risk, control, evidence, steps, expected result, exception interpretation and follow-up evidence for every implemented HR CAAT rule.",
+  "Link the HR workspace and audit manuals to the knowledge base while preserving shared Purchase and Sales DBMS help.",
+  "Add role-protected workspace and rule-reference coverage for the HR help page.",
+]
+[[releases]]
+version = "0.6.20"
+date = 2026-12-19
+title = "Create formal HR findings from reviewed evidence"
+changes = [
+  "Persist formal HR findings linked to a confirmed exception, submitted or approved working paper and supporting evidence.",
+  "Require auditor-entered criteria, condition, cause, effect, recommendation, management response, owner and target date before report inclusion.",
+  "Snapshot selected finding details and citations into the existing versioned HR report and partner approval workflow.",
+  "Keep cleared exceptions and unresolved evidence gaps outside formal findings and retain Purchase and Sales shared-template behavior.",
+  "Add end-to-end finding, evidence citation, report version, partner return and approval coverage; update HR guidance.",
+]
+[[releases]]
+version = "0.6.19"
+date = 2026-12-19
+title = "Persist and review HR working papers"
+changes = [
+  "Add engagement-scoped HR working papers linked to the audit plan, investigation exception and source/corroborating documents.",
+  "Record procedure, population, sample, test results, observations, investigation, conclusion, preparer and review metadata.",
+  "Validate evidence and conclusion consistency before submission; preserve unresolved evidence gaps as unresolved.",
+  "Add assigned independent partner approve/return workflow, audit events, regression tests and updated HR guidance.",
+]
+[[releases]]
+version = "0.6.18"
+date = 2026-12-19
+title = "Record structured HR exception investigations"
+changes = [
+  "Persist deterministic HR exceptions against the assigned engagement and linked source evidence with stable references.",
+  "Record investigation notes, management explanations, corroborating uploaded evidence and auditor classification.",
+  "Require explicit confirmed control deficiency classification before HR exceptions are eligible for report preparation.",
+  "Add investigation, report-gating and cross-module regression tests and update HR help and audit documentation.",
+]
+[[releases]]
+version = "0.6.17"
+date = 2026-12-19
+title = "Persist HR audit plans and upgrade evidence schema safely"
+changes = [
+  "Add an additive SQLite schema update for HR evidence quality columns while preserving existing records.",
+  "Persist HR audit period, objectives, scope, criteria, risks, likelihood, impact, expected controls and audit programme per assigned engagement.",
+  "Test legacy database upgrades, retained evidence and audit events, plan persistence, updates and engagement access controls.",
+  "Document HR audit planning and database upgrade behavior in the in-app guides.",
+]
+[[releases]]
+version = "0.6.16"
+date = 2026-12-19
+title = "Validate and trace HR evidence uploads"
+changes = [
+  "Validate HR evidence headers before storage and expose record counts, duplicate keys and incomplete rows for auditor review.",
+  "Retain malformed data rows for review and show missing evidence notifications with document references.",
+  "Add HR upload quality regression coverage and update the user, audit and system guides.",
+]
+[[releases]]
+version = "0.6.15"
+date = 2026-12-17
+title = "Guided Sales DBMS audit with local CAATs"
+changes = [
+  "Add engagement-scoped Sales evidence requests, scanned synthetic CSV uploads, change trail and deterministic local CAATs.",
+  "Check invoice numbering, order and delivery support, pricing, approvals, receipts, former-staff access and out-of-hours changes.",
+  "Reuse the HR and Purchase DBMS workbench, finding ownership safeguards, report citations and partner approval flow.",
+  "Document the Sales audit workflow and include synthetic CSV examples with deliberate exceptions.",
+]
+[[releases]]
+version = "0.6.14"
+date = 2026-12-17
+title = "Guided Purchase DBMS audit with shared HR controls"
+changes = [
+  "Add engagement-scoped Purchase evidence requests, scanned synthetic CSV uploads, change trail and deterministic local CAATs.",
+  "Flag duplicate and unsupported transactions, mismatches, self-approval, unapproved masked bank changes, former-staff access and after-hours changes.",
+  "Default finding owners to Unassigned, reject involved people as owners, deduplicate normalized exceptions and route cited drafts through partner approval.",
+  "Document the Purchase audit workflow and retain the existing HR audit behavior.",
+]
+[[releases]]
+version = "0.6.13"
+date = 2026-12-16
+title = "Guided HR DBMS audit with local CAATs"
+changes = [
+  "Add an engagement-scoped HR evidence checklist, request logging, scanned CSV uploads and client change trail.",
+  "Run deterministic access, change, salary approval, data-quality and backup/recovery checks without Ollama.",
+  "Create cited findings drafts for the existing independent partner approval workflow and document the HR-only scope.",
+]
+[[releases]]
 version = "0.6.12"
 date = 2026-12-14
 title = "Make the app-help launcher dependable"

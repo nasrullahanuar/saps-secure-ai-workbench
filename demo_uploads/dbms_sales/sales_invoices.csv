@@ -1,0 +1,5 @@
+invoice_number,order_id,delivery_id,customer_id,quantity,unit_price,amount,discount,created_by
+SINV-001,SO-001,DN-001,CUST-001,10,12,120,0,STAFF-003
+SINV-001,SO-001,DN-001,CUST-001,10,12,120,0,STAFF-003
+,SO-002,DN-002,CUST-002,5,5,25,0,STAFF-004
+SINV-003,SO-MISSING,DN-MISSING,CUST-002,1,50,50,0,STAFF-004

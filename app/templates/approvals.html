@@ -9,6 +9,50 @@
       <a class="btn btn-secondary" href="/approvals?department={{ key }}" {% if key == department %}aria-current="page"{% endif %}>{{ name }}</a>
     {% endfor %}
   </nav>
+  {% if show_hr_working_papers %}<section id="hr-working-papers" class="card card-body">
+    <h2>HR working papers for partner review</h2>
+    <p>Review submitted HR working papers linked to your active Audit engagements. Approved papers remain available here as reviewed records.</p>
+    {% include 'partials/hr_working_paper_review.html' %}
+  </section>{% endif %}
+  {% if show_sales_working_papers %}<section id="sales-working-papers" class="card card-body">
+    <h2>Sales working papers for partner review</h2>
+    <p>Review the submitted Sales test, exception investigation, linked evidence and review history.</p>
+    {% for item in sales_working_papers %}{% set paper = item.paper %}
+      <article class="draft-card" id="{{ paper.working_paper_id }}"><div class="card-header"><div><p class="eyebrow">{{ item.client }} · Audit engagement {{ paper.engagement_id }}</p><h3>{{ paper.working_paper_id }} · {{ paper.audit_area }}</h3></div><span class="badge badge-info">{{ paper.review_status|title }}</span></div>
+      <div class="card-body"><p><strong>Prepared by:</strong> {{ item.preparer }} · {{ paper.prepared_at | malaysia_time }} MYT</p>
+        <details class="manual-disclosure" open><summary>Inspect working paper, exception and evidence</summary><p><strong>Exception:</strong> {{ item.exception.exception_id }} · {{ item.exception.title }} · {{ item.exception.classification|replace('_',' ')|title if item.exception.classification else 'Not classified' }}</p><p><strong>Details:</strong> {{ item.exception.description }}</p><p><strong>Investigation:</strong> {{ item.exception.investigation_notes or 'Not recorded' }}</p><p><strong>Management explanation:</strong> {{ item.exception.management_explanation or 'Not recorded' }}</p><p><strong>Objective:</strong> {{ paper.audit_objective }}</p><p><strong>Risk:</strong> {{ paper.identified_risk }}</p><p><strong>Expected control:</strong> {{ paper.expected_control }}</p><p><strong>Procedure:</strong> {{ paper.procedure_performed }}</p><p><strong>Population/sample:</strong> {{ paper.population_details or 'Not recorded' }} / {{ paper.sample_details or 'Not recorded' }}</p><p><strong>Results:</strong> {{ paper.test_results }}</p><p><strong>Observations:</strong> {{ paper.auditor_observations }}</p><p><strong>Conclusion:</strong> {{ paper.conclusion_type|replace('_',' ')|title }} · {{ paper.conclusion }}</p><p><strong>Evidence:</strong> {% for doc in item.documents %}<a href="/documents/{{ doc.id }}?client_id={{ paper.client_id }}&amp;service_line=audit">DOC-{{ doc.id }} · {{ doc.filename }}</a>{% if not loop.last %}, {% endif %}{% else %}No available evidence{% endfor %}</p></details>
+        <details class="manual-disclosure"><summary>Review history ({{ item.history|length }})</summary><ol>{% for event in item.history %}<li>{{ event.action }} · {{ event.actor }} · {{ event.created_at | malaysia_time }} MYT{% if event.comments %}<p>{{ event.comments }}</p>{% endif %}</li>{% else %}<li>No events recorded.</li>{% endfor %}</ol></details>
+        {% if paper.review_status == 'submitted' %}<form method="post" action="/dbms/sales/working-papers/{{ paper.id }}/review" class="form-stack" hx-boost="false"><label class="field">Review comments<textarea class="input" name="comments" maxlength="2000" rows="3"></textarea><span class="field-hint">Comments are required when returning the paper.</span></label><div class="draft-actions"><button class="btn btn-primary" name="decision" value="approved">Approve working paper</button><button class="btn btn-secondary" name="decision" value="returned">Return for revision</button></div></form>{% endif %}
+      </div></article>
+    {% else %}<p class="empty-state">No Sales working papers are awaiting review.</p>{% endfor %}
+  </section>{% endif %}
+  {% if show_purchase_working_papers %}<section id="purchase-working-papers" class="card card-body">
+    <h2>Purchase working papers for partner review</h2>
+    <p>Review submitted Purchase procedures, conclusions, exception investigation and linked Purchase evidence separately from formal reports. Pending, returned and approved papers are grouped by state.</p>
+    {% macro purchase_review_card(item) %}{% set paper = item.paper %}
+      <article class="draft-card" id="{{ paper.working_paper_id }}"><div class="card-header"><div><p class="eyebrow">{{ item.client }} · Audit engagement {{ paper.engagement_id }}</p><h3>{{ paper.working_paper_id }} · {{ paper.title }}</h3></div><span class="badge badge-info">{{ paper.review_status|title }}</span></div>
+        <div class="card-body"><p><strong>Preparer:</strong> {{ item.preparer }} · <strong>Working-paper date:</strong> {{ paper.prepared_at | malaysia_time }} MYT · <strong>Submission date:</strong> {{ item.latest_submission | malaysia_time if item.latest_submission else 'Not submitted' }}{% if item.latest_submission %} MYT{% endif %}</p>
+          <details class="manual-disclosure" open><summary>Inspect working paper, exception and evidence</summary>
+            <p><strong>Exception:</strong> {{ item.exception.exception_id }} · {{ item.exception.title }} · {{ item.exception.classification|replace('_',' ')|title if item.exception.classification else 'Not classified' }}</p>
+            <p><strong>CAAT rule and risk:</strong> {{ item.exception.rule }} · {{ item.exception.risk_level }}</p><p><strong>Exception details:</strong> {{ item.exception.description }}</p>
+            <p><strong>Investigation notes:</strong> {{ item.exception.investigation_notes or 'Not recorded' }}</p><p><strong>Management explanation:</strong> {{ item.exception.management_explanation or 'Not recorded' }}</p>
+            <p><strong>Objective:</strong> {{ paper.audit_objective }}</p><p><strong>Risk addressed:</strong> {{ paper.identified_risk }}</p>
+            <p><strong>Procedure performed:</strong> {{ paper.procedure_performed }}</p><p><strong>Population/sample:</strong> {{ paper.population_details or 'Not recorded' }} / {{ paper.sample_details or 'Not recorded' }}</p>
+            <p><strong>Test results:</strong> {{ paper.test_results }}</p><p><strong>Auditor observations:</strong> {{ paper.auditor_observations }}</p>
+            <p><strong>Conclusion:</strong> {{ paper.conclusion_type|replace('_',' ')|title }} · {{ paper.conclusion }}</p>
+            <p><strong>Evidence:</strong> {% for doc in item.documents %}<a href="/documents/{{ doc.id }}?client_id={{ paper.client_id }}&amp;service_line=audit">DOC-{{ doc.id }} · {{ doc.filename }}</a>{% if not loop.last %}, {% endif %}{% else %}No available Purchase evidence{% endfor %}</p>
+          </details>
+          <details class="manual-disclosure"><summary>Review history ({{ item.history|length }})</summary><ol>{% for event in item.history %}<li>{{ event.action }} · {{ event.actor }} · {{ event.created_at | malaysia_time }} MYT{% if event.comments %}<p>{{ event.comments }}</p>{% endif %}</li>{% else %}<li>No events recorded.</li>{% endfor %}</ol></details>
+          {% if paper.review_status == 'submitted' %}<form method="post" action="/dbms/purchase/working-papers/{{ paper.id }}/review" class="form-stack" hx-boost="false"><label class="field">Review comments<textarea class="input" name="comments" maxlength="2000" rows="3"></textarea><span class="field-hint">Comments are required when returning the paper.</span></label><div class="draft-actions"><button class="btn btn-primary" name="decision" value="approved">Approve working paper</button><button class="btn btn-secondary" name="decision" value="returned">Return for revision</button></div></form>{% endif %}
+        </div>
+      </article>
+    {% endmacro %}
+    {% for state, heading in [('submitted', 'Pending partner review'), ('returned', 'Returned for auditor revision'), ('approved', 'Approved working papers')] %}
+      {% set state_items = purchase_working_papers|selectattr('paper.review_status', 'equalto', state)|list %}
+      <h3>{{ heading }} ({{ state_items|length }})</h3>
+      {% for item in state_items %}{{ purchase_review_card(item) }}{% else %}<p class="empty-state">No {{ heading|lower }} papers.</p>{% endfor %}
+    {% endfor %}
+  </section>{% endif %}
   <section id="audit-fees" class="card card-body">
     <h2>Audit fee proposals awaiting review</h2>
     <p>Check the task scope, estimated effort, approved rate basis and direct costs. Fee approval is separate from approval of the audit report.</p>
@@ -45,52 +89,26 @@
       <p class="empty-state">No audit fee proposals are awaiting review.</p>
     {% endfor %}
   </section>
+  {% if sales_report_drafts %}<section id="sales-findings-reports" class="card card-body">
+    <h2>Sales findings reports for partner review</h2>
+    <p>These formal Sales audit reports are separate from Sales working papers. Review each report version and its source citations before returning or approving it.</p>
+    {% for draft in sales_report_drafts %}
+      {% set version = versions[draft.id][0] %}
+      {% include 'partials/approval_report_card.html' %}
+    {% endfor %}
+  </section>{% endif %}
+  {% if purchase_report_drafts %}<section id="purchase-findings-reports" class="card card-body">
+    <h2>Purchase Audit Reports for partner review</h2>
+    <p>These reports are linked to Purchase engagement findings and evidence snapshots. Verify the findings and citations before approval; a return requires comments.</p>
+    {% for draft in purchase_report_drafts %}
+      {% set version = versions[draft.id][0] %}
+      {% include 'partials/approval_report_card.html' %}
+    {% endfor %}
+  </section>{% endif %}
   {% for draft in drafts %}
     {% set version = versions[draft.id][0] %}
-    <article class="card draft-card" id="draft-{{ draft.id }}">
-      <div class="card-header">
-        <div><p class="eyebrow">{{ departments[draft.service_line] }}</p><h2>Report #{{ draft.id }} &middot; Version {{ version.number }}</h2></div>
-        <span class="badge badge-info">{{ "Pending Approval" if draft.service_line == "cosec" and draft.status == "submitted" else status_labels.get(draft.status, draft.status | title) }}</span>
-      </div>
-      <div class="card-body">
-        {% if draft.id in audit_reports %}
-          {% set audit_report = audit_reports[draft.id] %}
-          {% set report_is_draft = true %}
-          {% set interactive_procedures = true %}
-          {% set audit_profile = audit_report_types[draft.draft_type] %}
-          {% include 'partials/system_audit_report.html' %}
-        {% elif draft.draft_type == cosec_report_type %}
-          {% set cosec_content = version.content %}
-          {% include "partials/cosec_report.html" %}
-        {% else %}
-          <pre class="workflow-output">{{ version.content }}</pre>
-        {% endif %}
-        <p class="field-hint">Prepared by user #{{ draft.prepared_by }}</p>
-        {% for citation in version.citations %}
-          <div class="source-card">
-            <a href="/documents/{{ citation.document_id }}?client_id={{ draft.client_id }}&amp;service_line={{ draft.service_line }}">{{ citation.chunk_id }}</a>
-            <pre>{{ citation.source_excerpt }}</pre>
-          </div>
-        {% endfor %}
-        {% include 'partials/report_history.html' %}
-        {% if draft.status == 'submitted' %}
-          <form method="post" action="/drafts/{{ draft.id }}/review" hx-boost="false">
-            <input type="hidden" name="version" value="{{ version.number }}">
-            <button class="btn btn-secondary" type="submit">Start review</button>
-          </form>
-        {% else %}
-          <form method="post" class="workflow-form" hx-boost="false">
-            <input type="hidden" name="version" value="{{ version.number }}">
-            <label class="field"><span>Review comments (required for rejection)</span><textarea class="input" name="comments" rows="3" maxlength="2000"></textarea></label>
-            <div class="draft-actions">
-              <button class="btn btn-primary" type="submit" formaction="/drafts/{{ draft.id }}/approve">Approve report</button>
-              <button class="btn btn-secondary" type="submit" formaction="/drafts/{{ draft.id }}/reject">Reject report</button>
-            </div>
-          </form>
-        {% endif %}
-      </div>
-    </article>
+    {% include 'partials/approval_report_card.html' %}
   {% else %}
-    <div class="empty-state"><strong>No submitted reports awaiting review</strong></div>
+    {% if not hr_working_papers and not sales_report_drafts and not purchase_report_drafts %}<div class="empty-state"><strong>No submitted reports awaiting review</strong></div>{% endif %}
   {% endfor %}
 {% endblock %}

@@ -1,0 +1,7 @@
+change_id,changed_at,changed_by,record_type,record_id,field,old_value,new_value
+CHG-001,2026-12-01T10:15:00+08:00,STAFF-001,Salary,STAFF-001,salary_band,B2,B3
+CHG-002,2026-12-02T20:15:00+08:00,STAFF-003,Salary,STAFF-003,salary_band,A1,A2
+CHG-003,2026-12-05T11:30:00+08:00,STAFF-001,Access,DB-USER-002,role,Reader,Editor
+CHG-004,2026-12-03T14:00:00+08:00,STAFF-003,Employee,STAFF-004,status,Active,Active
+CHG-004,2026-12-03T14:00:00+08:00,STAFF-003,Employee,STAFF-004,status,Active,Active
+CHG-005,not-a-time,STAFF-001,Salary,STAFF-004,salary_band,,B1

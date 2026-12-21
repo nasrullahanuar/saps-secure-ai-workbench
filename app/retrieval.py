@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.ledger_checks import ledger_exceptions
 from app.database import begin_write
-from app.models import AuditLog, Client, Document, Draft, DraftCitation, User
+from app.models import AuditLog, Client, Document, Draft, DraftCitation, HrWorkingPaper, SalesWorkingPaper, User
 from app.permissions import SERVICE_LINES, STAFF_ROLES, assigned_client, staff_report
 from app.prompt_security import SYSTEM_PROMPT, contains_instruction_like_text, wrap_untrusted_source
 from app.scanner import scan_text
@@ -306,7 +306,38 @@ class RetrievalService:
                     (Draft.status == "approved") | (Draft.status.in_(("submitted", "under_review")) & staff_report()),
                 ).limit(1)
             )
-            if citation is None:
+            working_paper_reference = None
+            sales_working_paper_reference = None
+            if citation is None and service_line == "audit":
+                submitted_papers = session.scalars(select(HrWorkingPaper.evidence_references_json).where(
+                    HrWorkingPaper.client_id == client_id,
+                    HrWorkingPaper.prepared_by != user_id,
+                    HrWorkingPaper.review_status.in_(("submitted", "approved")),
+                ))
+                for references_json in submitted_papers:
+                    try:
+                        references = json.loads(references_json)
+                    except (TypeError, ValueError):
+                        continue
+                    if any(reference.get("document_id") == document_id
+                           for reference in references if isinstance(reference, dict)):
+                        working_paper_reference = True
+                        break
+            if citation is None and not working_paper_reference and service_line == "audit":
+                submitted_sales_papers = session.scalars(select(SalesWorkingPaper.evidence_references_json).where(
+                    SalesWorkingPaper.client_id == client_id,
+                    SalesWorkingPaper.prepared_by != user_id,
+                    SalesWorkingPaper.review_status.in_(("submitted", "approved")),
+                ))
+                for references_json in submitted_sales_papers:
+                    try:
+                        references = json.loads(references_json)
+                    except (TypeError, ValueError):
+                        continue
+                    if any(isinstance(reference, dict) and reference.get("document_id") == document_id for reference in references):
+                        sales_working_paper_reference = True
+                        break
+            if citation is None and not working_paper_reference and not sales_working_paper_reference:
                 self._deny(session, user_id, client_id, service_line, "document_is_not_report_evidence")
         document = session.scalar(select(Document).where(
             Document.id == document_id,

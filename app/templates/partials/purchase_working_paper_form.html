@@ -1,0 +1,24 @@
+<form method="post" action="/dbms/purchase/working-papers/save" class="form-stack" hx-boost="false">
+  <input type="hidden" name="client_id" value="{{ client_id }}">
+  <input type="hidden" name="exception_id" value="{{ exception.exception_id }}">
+  {% if paper %}<input type="hidden" name="paper_id" value="{{ paper.id }}">{% endif %}
+  <label class="field">Working paper title<input class="input" name="title" maxlength="240" value="{{ paper.title if paper else exception.title }}" required></label>
+  <label class="field">Audit objective<textarea class="input" name="audit_objective" rows="2" required>{{ paper.audit_objective if paper else plan.objectives }}</textarea></label>
+  <label class="field">Risk addressed<textarea class="input" name="identified_risk" rows="2" required>{{ paper.identified_risk if paper else exception.description }}</textarea></label>
+  <label class="field">Audit procedures performed<textarea class="input" name="procedure_performed" rows="3" required>{{ paper.procedure_performed if paper else exception.recommendation }}</textarea></label>
+  <label class="field">Population details<textarea class="input" name="population_details" rows="2">{{ paper.population_details if paper else '' }}</textarea></label>
+  <label class="field">Sample details<textarea class="input" name="sample_details" rows="2">{{ paper.sample_details if paper else '' }}</textarea></label>
+  <label class="field">Test results<textarea class="input" name="test_results" rows="3" required>{{ paper.test_results if paper else '' }}</textarea></label>
+  <label class="field">Auditor observations<textarea class="input" name="auditor_observations" rows="3" required>{{ paper.auditor_observations if paper else '' }}</textarea></label>
+  <label class="field">Auditor conclusion<textarea class="input" name="conclusion" rows="3" required>{{ paper.conclusion if paper else '' }}</textarea></label>
+  <label class="field">Conclusion status<select class="select" name="conclusion_type" required>
+    <option value="pending" {% if not paper or paper.conclusion_type == 'pending' %}selected{% endif %}>Pending auditor conclusion</option>
+    <option value="no_control_deficiency" {% if paper and paper.conclusion_type == 'no_control_deficiency' %}selected{% endif %}>No Control Deficiency / Cleared</option>
+    <option value="control_deficiency" {% if paper and paper.conclusion_type == 'control_deficiency' %}selected{% endif %}>Control Deficiency</option>
+    <option value="unresolved_evidence_gap" {% if paper and paper.conclusion_type == 'unresolved_evidence_gap' %}selected{% endif %}>Unresolved Evidence Gap</option>
+  </select></label>
+  <fieldset><legend>Additional Purchase evidence examined</legend><p class="field-hint">The original and corroborating exception evidence are linked automatically. Select any other same-engagement Purchase evidence examined.</p>
+    {% for document in corroborating_documents %}<label><input type="checkbox" name="additional_evidence_ids" value="{{ document.id }}" {% if paper and document.id in paper_evidence_ids[paper.id] %}checked{% endif %}> DOC-{{ document.id }} ? {{ document.filename }}</label>{% else %}<p>No Purchase evidence is currently available.</p>{% endfor %}
+  </fieldset>
+  <div class="draft-actions"><button class="btn btn-secondary" name="submit_for_review" value="false" type="submit">Save working paper</button><button class="btn btn-primary" name="submit_for_review" value="true" type="submit">Submit for partner review</button></div>
+</form>
